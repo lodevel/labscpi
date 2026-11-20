@@ -23,7 +23,8 @@ IDNS = {
     "RigolMSO2k4k": "RIGOL TECHNOLOGIES,DS2072A,DS2D1,00.03.05",
     "RohdeSchwarzScope": "Rohde&Schwarz,RTB2004,1333.1005k04/101234,02.300",
 }
-SIGNAL = {False: (0.2, 1.2), True: (-0.5, 0.3)}       # analog CH1, math 1: (vmin, vmax), volts
+# Narrow and away from zero (a 5 V rail, a -3 V math trace): a centre on the wrong side fails.
+SIGNAL = {False: (4.9, 5.1), True: (-3.1, -2.9)}     # analog CH1, math 1: (vmin, vmax), volts
 VMAX_T = ("VMAX", "UPEAKVALUE")
 VMIN_T = ("VMIN", "LPEAKVALUE")
 
@@ -31,17 +32,12 @@ VMIN_T = ("VMIN", "LPEAKVALUE")
 class Sim(MockScopeResource):
     def __init__(self, idn):
         super().__init__(idn)
-        self.sent = []
         self.st = {}
         self.places = {}
         self.rigol = "RIGOL" in idn
         self.rs = "Rohde" in idn
 
-    def _hdr(self, cmd):
-        return cmd.split(" ", 1)[0].upper()
-
     def write(self, cmd):
-        self.sent.append(cmd)
         parts = cmd.split(" ", 1)
         if len(parts) == 2:
             hdr, val = parts[0].upper(), parts[1]
@@ -51,8 +47,6 @@ class Sim(MockScopeResource):
             m = re.fullmatch(r":MEASUREMENT(\d):(MAIN|SOURCE)", hdr)
             if m:
                 self.places.setdefault(m.group(1), {})[m.group(2)] = val.upper()
-            if hdr == ":CALCULATE:MODE":
-                self.st[":CALCULATE:MODE"] = val
 
     def _centre_vdiv(self, math):
         offs = [(h, float(v)) for h, v in self.st.items()
@@ -84,7 +78,6 @@ class Sim(MockScopeResource):
         u = cmd.strip().upper()
         if u == "*IDN?":
             return self.idn + "\n"
-        self.sent.append(cmd + "  ->")
         m = re.fullmatch(r":MEAS:ITEM\? (\w+),(\w+)", u) or re.fullmatch(r":MEASURE:(\w+)\? (\w+)", u)
         if m:
             return self._reading(m.group(1), m.group(2))
@@ -104,16 +97,15 @@ class Sim(MockScopeResource):
             return "+1\n"
         if u == ":TRIG:STAT?":
             return "AUTO\n"
-        if u.endswith("SWE?") or u.endswith(":A:MODE?"):
+        if u.endswith(("SWE?", ":A:MODE?")):
             return "NORM\n"
-        if u.endswith("STAT?") or u.endswith("STATE?") or u.endswith("DISP?"):
+        if u.endswith(("STAT?", "STATE?", "DISP?")):
             return "1\n"
         if u.endswith("?") and u[:-1] in self.st:
             return self.st[u[:-1]] + "\n"
         if u.endswith(("SCAL?", "SCALE?")):
             return "1.0\n"
         return "0\n"
-
 
 
 @pytest.mark.parametrize("math", [False, True], ids=["analog", "math"])
