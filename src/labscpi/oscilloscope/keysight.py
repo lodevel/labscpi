@@ -1,6 +1,5 @@
 # ruff: noqa: E701, E702
-"""Keysight oscilloscope adapter — moved VERBATIM from
-labscpi.oscilloscope_scpi. KeysightScope is the brand's ONE general adapter
+"""Keysight oscilloscope adapter. KeysightScope is the brand's ONE general adapter
 (no MODEL_PATTERNS): it wins stage 1 of pick_adapter on the IDN vendor
 field. KeysightSingleMath is a model adapter (the one-math 2000 X / 3000 X).
 """
@@ -29,7 +28,6 @@ class KeysightScope(BrandAdapter):
             "RR_PHASE": "PHASe", "RF_PHASE": "PHASe",
             "FR_PHASE": "PHASe", "FF_PHASE": "PHASe",
             },
-        "math_cmd": BaseAdapter.TOKEN_MAP["math_cmd"] | {"OPERATOR": "{ns}:OPERation"},
     }
 
 
@@ -81,12 +79,13 @@ class KeysightScope(BrandAdapter):
                 raise NotSupportedError(f"measurement {kind} not supported")
 
 
-    def get_trigger_status(self) -> bool:
-        return self.s.query(":TER?").strip().endswith("1")
+    # Trigger: :TER? answers +1 once a trigger occurred.
+    TRIG_DONE = ("+1", "1")
 
     # Math channels are FUNCtion<n>, also as a measure source: the 4-math 3000T / 4000 X / 6000 X,
     # where a bare :FUNCtion means FUNCtion2 (3000T X-Series Programmer's Guide, :FUNCtion<m>).
     MATH_TOKEN = "FUNCtion"
+    MATH_CMD = BaseAdapter.MATH_CMD | {"OPERATOR": ":{chan}:OPERation"}
 
 
 class KeysightSingleMath(KeysightScope):

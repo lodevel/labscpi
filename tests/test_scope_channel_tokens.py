@@ -4,6 +4,7 @@ both kinds where it builds the channel token. A source named as the procedure na
 through: only the instrument can say it has no such channel."""
 from __future__ import annotations
 
+import math
 from contextlib import nullcontext
 
 import pytest
@@ -206,11 +207,12 @@ def test_rs_defines_a_math_channel_by_its_expression(op, word):
     assert a.s.sent == [f':CALCulate:MATH2:EXPRession:DEFine "{word}(CH1,MA1)"']
 
 
-def test_rs_math_offset_is_its_position_in_divisions_of_its_scale():
-    a = _adapter(RohdeSchwarzScope, **{":CALCulate_MATH2_SCAL?": "0.5", ":CALCulate_MATH2_POSition?": "-2"})
+def test_rs_math_offset_is_its_position_in_divisions_of_its_scale_the_analog_offsets_way():
+    # position = -volts / scale, as the R&S analog offset (subtracted) moves its trace
+    a = _adapter(RohdeSchwarzScope, **{":CALCulate_MATH2_SCAL?": "0.5", ":CALCulate_MATH2_POSition?": "2"})
     a.set_channel_offset(2, -1.0, math=True)
     assert a.get_channel_offset(2, math=True) == -1.0
-    assert a.s.sent == [":CALCulate:MATH2:SCAL?", ":CALCulate:MATH2:POSition -2.0",
+    assert a.s.sent == [":CALCulate:MATH2:SCAL?", ":CALCulate:MATH2:POSition 2.0",
                         ":CALCulate:MATH2:POSition?", ":CALCulate:MATH2:SCAL?"]
     analog = _adapter(RohdeSchwarzScope)
     analog.set_channel_offset(1, 0.3)
@@ -281,3 +283,63 @@ def test_rs_reads_a_finished_acquisition_and_forces_a_trigger_by_its_manual():
     assert a.get_trigger_status() is True
     a.force_trigger()
     assert a.s.sent == [":ACQuire:STATe?", "*TRG"]
+
+
+def test_rs_keeps_a_place_per_delay_edge_pair_and_forgets_its_places_on_a_reset():
+    a = _adapter(RohdeSchwarzScope)
+    a.enable_measure("RR_DELAY", "CHAN1", "CHAN2")
+    a.enable_measure("RF_DELAY", "CHAN1", "CHAN2")          # same sources, other edges: its own place
+    assert [c for c in a.s.sent if "SLOPe" in c] == [":MEASurement1:DELay:SLOPe POSitive,POSitive",
+                                                     ":MEASurement2:DELay:SLOPe POSitive,NEGative"]
+    a.reset()                                               # *RST turns every place off
+    a.s.sent.clear()
+    a.get_measure("RR_DELAY", "CHAN1", "CHAN2")
+    assert ":MEASurement3:MAIN DEL" in a.s.sent and a.s.sent[-1] == ":MEASurement3:RESult?"
+
+
+def test_rs_does_not_keep_a_place_whose_set_up_failed():
+    class _Failing(_Session):
+        fail = True
+
+        def write(self, cmd):
+            if self.fail and ":SOURce" in cmd:
+                self.fail = False
+                raise OSError("write failed")
+            super().write(cmd)
+    a = RohdeSchwarzScope(_Failing(), "IDN")
+    with pytest.raises(OSError):
+        a.get_measure("AVG", "CHAN2")
+    a.get_measure("AVG", "CHAN2")
+    assert [c for c in a.s.sent if ":SOURce" in c] == [":MEASurement2:SOURce CH2"]
+
+
+def test_a_scpi_no_value_reading_is_nan():
+    a = _adapter(BaseAdapter)
+    assert math.isnan(a._parse_float("9.91E37")) and math.isnan(a._parse_float("-9.9e37"))
+    assert a._parse_float("1.5E3") == 1500.0
+
+
+@pytest.mark.parametrize("cls, answer, done", [
+    (RigolScope, "STOP", True), (RigolScope, "WAIT", False),
+    (KeysightScope, "+1", True), (KeysightScope, "+0", False), (BaseAdapter, "1", True),
+])
+def test_a_finished_acquisition_reads_as_the_model_answers_it(cls, answer, done):
+    a = cls(_Session({cls.TRIG_STATUS_QUERY: answer}), "IDN")
+    assert a.get_trigger_status() is done
+
+
+def test_a_reset_forgets_the_rigol_2k4k_math_operation():
+    a = RigolMSO2k4k(_CalculateScope("OFF"), "IDN")
+    a.set_math_operator(1, "SUBTRACT")
+    a.reset()
+    a.s.mode = "OFF"
+    a.set_channel_enabled(1, True, math=True)
+    assert a.s.sent[-1] == ":CALCulate:MODE OFF"            # nothing defined since the reset
+
+
+def test_the_driver_methods_keep_their_signatures():
+    import inspect
+    params = inspect.signature(Oscilloscope.set_math_function).parameters
+    assert list(params) == ["self", "math", "op", "src_a", "src_b"]
+    with pytest.raises(TypeError):
+        inspect.signature(Oscilloscope.set_channel_scale).bind(None, ch=1, completely_wrong=True)

@@ -1,18 +1,15 @@
 # ruff: noqa: E701, E702
 """labscpi.oscilloscope.base — session, base/brand adapters, enums, errors.
 
-Code moved VERBATIM from labscpi.oscilloscope_scpi (feat/timeout-retarget
-@ 0abb40b). Minimal edits only:
-
-  * BrandAdapter drops the ``_models`` / ``register_model`` / ``select``
-    machinery — superseded by AUTO-REGISTRATION via ``__init_subclass__``
-    (see the ``_ADAPTERS`` registry below) plus the two-stage
-    ``pick_adapter`` in this package's ``__init__``.
-  * Imports trimmed to what this module actually uses.
+The base adapter builds its commands from tokens and class attributes, which a
+brand or model adapter changes where its instrument differs. Brand adapters
+register themselves by subclassing BrandAdapter (``__init_subclass__``, the
+``_ADAPTERS`` registry below); the package's ``pick_adapter`` chooses one.
 """
 from __future__ import annotations
 
 import dataclasses
+import functools
 import logging
 import re
 from enum import Enum
@@ -108,6 +105,7 @@ class RangeError(ScopeError): ...
 def with_retries(max_retries: int = 1, delay: float = 0.0):
     import time
     def deco(fn):
+        @functools.wraps(fn)
         def wrapper(self, *a, **k):
             last = None
             for attempt in range(max_retries + 1):
@@ -128,12 +126,11 @@ def with_retries(max_retries: int = 1, delay: float = 0.0):
     return deco
 
 def require_connected(fn):
+    @functools.wraps(fn)
     def wrapper(self, *a, **k):
         if not self._connected:
             raise NotConnectedError("Instrument not connected. Call connect() first.")
         return fn(self, *a, **k)
-    wrapper.__name__ = fn.__name__
-    wrapper.__doc__ = fn.__doc__
     return wrapper
 
 # ---------------------------
@@ -353,19 +350,6 @@ class BaseAdapter:
             "MAXIMUM":"MAXimum","MINIMUM":"MINimum","PEAK":"PEAK","MAXHOLD":"MAXHold","MINHOLD":"MINHold",
             "TREND":"TRENd","BTIMING":"BTIMing","BSTATE":"BSTate","SERCHART":"SERChart"
         },
-        # Channel commands, templates filled with {chan}: the channel token (CHAN<n>). A math
-        # channel's are filled with {ns}, its header (MATH_NS), {mode} where the model names it by
-        # its operation, {slot} 1 or 2 ({ab} A or B), and DEFINE, a one-command definition
-        # {op}({a},{b}) where the model has one (else None).
-        "channel_cmd": {
-            "SCALE": ":{chan}:SCAL", "OFFSET": ":{chan}:OFFS",
-            "SHOW": ":{chan}:DISP ON", "HIDE": ":{chan}:DISP OFF", "SHOWN": ":{chan}:DISP?",
-        },
-        "math_cmd": {
-            "SCALE": "{ns}:SCAL", "OFFSET": "{ns}:OFFS",
-            "SHOW": "{ns}:DISP ON", "HIDE": "{ns}:DISP OFF", "SHOWN": "{ns}:DISP?",
-            "SOURCE": "{ns}:SOUR{slot}", "OPERATOR": "{ns}:OPER", "DEFINE": None,
-        },
         # optional families you can add later:
         # "coupling": {"DC":"DC","AC":"AC","GND":"GND"},
         # "source": {"CHAN":"CH","MATH":"MA"}  (a source's word where it differs from the channel token)
@@ -385,10 +369,6 @@ class BaseAdapter:
     @staticmethod
     def _bstr(on: bool) -> str: return "ON" if on else "OFF"
 
-    @staticmethod
-    def _parse_bool(s: str) -> bool:
-        u = s.strip().upper()
-        return u in {"1", "ON", "TRUE"}
 
     
     @staticmethod
@@ -415,6 +395,8 @@ class BaseAdapter:
 
     def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
         """Show/hide a channel (an analog one, or math channel ``ch`` with ``math=True``) on screen."""
+        if math and not on and "{mode}" in self._math_template("SHOW", ch):
+            self.math_mode()    # once hidden the scope reads OFF: its operation is kept to show it again
         self.s.write(self._cmd("SHOW" if on else "HIDE", ch, math))
 
     def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
@@ -432,19 +414,23 @@ class BaseAdapter:
         self.s.write(f":TIM:POS {sec}")
 
     # Vertical
-    # MATH_TOKEN: a model's math-channel token, the number following it; MATH_NS: its header.
+    # Channel commands, templates filled with {chan}: the channel token (CHAN<n>, or the model's
+    # math channel). A math channel's may name {mode}, the operation its commands go under,
+    # {slot} 1 or 2 ({ab} A or B), and DEFINE is a one-command definition {op}({a},{b}) where
+    # the model has one (else None).
+    CHANNEL_CMD = {
+        "SCALE": ":{chan}:SCAL", "OFFSET": ":{chan}:OFFS",
+        "SHOW": ":{chan}:DISP ON", "HIDE": ":{chan}:DISP OFF", "SHOWN": ":{chan}:DISP?",
+    }
+    MATH_CMD = CHANNEL_CMD | {"SOURCE": ":{chan}:SOUR{slot}", "OPERATOR": ":{chan}:OPER", "DEFINE": None}
+    # MATH_TOKEN: a model's math-channel token, the number following it.
     # SINGLE_MATH: a model with one math channel, which its manual names bare (`MATH`, not
     # `MATH1`); a higher number is still sent numbered, in the common form, and the instrument answers.
     # MATH_MODE_QUERY: a model naming its math commands by the operation ({mode}): the one this
     # driver set, else the scope's (read once, while it is not OFF).
-    # MATH_OFFSET_IN_DIVISIONS: the math offset is set in divisions of the math scale, the
-    # MATH_OFFSET_SIGN way (+1: a positive offset moves the trace up).
     MATH_TOKEN = "MATH"
-    MATH_NS = ":{chan}"
     SINGLE_MATH = False
     MATH_MODE_QUERY: str | None = None
-    MATH_OFFSET_IN_DIVISIONS = False
-    MATH_OFFSET_SIGN = 1
     _math_mode: str | None = None
 
     def math_mode(self) -> str:
@@ -455,16 +441,18 @@ class BaseAdapter:
             return mode
         return self._math_mode
 
+    def _math_template(self, name: str, ch: int) -> str:
+        return (BaseAdapter if self.SINGLE_MATH and ch != 1 else self).MATH_CMD[name]
+
     def _cmd(self, name: str, ch: int, math: bool = False, **fields) -> str:
-        """Channel ``ch``'s ``name`` command from the model's template (TOKEN_MAP "channel_cmd", or
-        "math_cmd" for a math channel; a one-math model's other numbers keep the common form)."""
+        """Channel ``ch``'s ``name`` command from the model's template (CHANNEL_CMD, or MATH_CMD for
+        a math channel; a one-math model's other numbers keep the common form)."""
         if not math:
-            return self.TOKEN_MAP["channel_cmd"][name].format(chan=self._chan(ch), **fields)
-        model = BaseAdapter if self.SINGLE_MATH and ch != 1 else self
-        if model.MATH_MODE_QUERY:
+            return self.CHANNEL_CMD[name].format(chan=self._chan(ch), **fields)
+        template = self._math_template(name, ch)
+        if "{mode}" in template:
             fields["mode"] = self.math_mode()
-        ns = model.MATH_NS.format(chan=self._chan(ch, True), **fields)
-        return model.TOKEN_MAP["math_cmd"][name].format(ns=ns, **fields)
+        return template.format(chan=self._chan(ch, True), **fields)
 
     def _chan(self, ch: int, math: bool = False) -> str:
         """Channel ``ch``'s token: ``CHAN<ch>``, or this model's math channel ``ch`` when ``math``."""
@@ -485,17 +473,12 @@ class BaseAdapter:
         return float(self.s.query(f"{self._cmd('SCALE', ch, math)}?"))
 
     def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
-        offset = float(self.s.query(f"{self._cmd('OFFSET', ch, math)}?"))
-        if math and self.MATH_OFFSET_IN_DIVISIONS:
-            offset *= self.MATH_OFFSET_SIGN * self.get_channel_scale(ch, math=True)
-        return offset
+        return float(self.s.query(f"{self._cmd('OFFSET', ch, math)}?"))
 
     def set_channel_scale(self, ch: int, v_per_div: float, *, math: bool = False) -> None:
         self.s.write(f"{self._cmd('SCALE', ch, math)} {v_per_div}")
 
     def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
-        if math and self.MATH_OFFSET_IN_DIVISIONS:
-            volts *= self.MATH_OFFSET_SIGN / self.get_channel_scale(ch, math=True)
         self.s.write(f"{self._cmd('OFFSET', ch, math)} {volts}")
 
     def set_channel_coupling(self, ch: int, mode: str) -> None:
@@ -596,8 +579,8 @@ class BaseAdapter:
     def set_math_function(self, math: int, op: MathOperator | str, src_a: str, src_b: str) -> None:
         """Math channel ``math`` = ``src_a <op> src_b`` (sources CHAN<n> / MATH<n>): the model's one
         DEFINE command where it has one, else its operation then its two sources."""
-        if self.TOKEN_MAP["math_cmd"]["DEFINE"]:
-            self.s.write(self._cmd("DEFINE", int(math), True, op=self._tok('math', op, strict=False),
+        if self.MATH_CMD["DEFINE"]:
+            self.s.write(self._cmd("DEFINE", int(math), True, op=self._tok('math', op),
                                    a=self.source_token(src_a), b=self.source_token(src_b)))
             return
         self.set_math_operator(math, op)
@@ -612,11 +595,14 @@ class BaseAdapter:
         except NotSupportedError:
             raise NotSupportedError(f"unknown measure kind: {kind}")
 
+    # SCPI's "no value" (9.91E37, the 9.9E37 family) is NaN: a reading the engine never passes.
+    SCPI_NO_VALUE = 9.9e37
+
     def _parse_float(self, s: str) -> float:
-        import re
         m = re.search(r'[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?', s)
         if not m: raise SCPIError(f"no numeric value in {s!r}")
-        return float(m.group(0))
+        value = float(m.group(0))
+        return float("nan") if abs(value) >= self.SCPI_NO_VALUE else value
 
 # tokens that require two sources
     MEAS_SIGNATURES: dict[str, int] = {
@@ -741,7 +727,9 @@ class BaseAdapter:
         return True
 
     def reset(self, opc_timeout_ms: int = 5000) -> None:
-        """Hard reset the instrument and unblock Single-mode waits."""
+        """Hard reset the instrument and unblock Single-mode waits; the driver forgets the math
+        operation it kept (the reset turns it off)."""
+        self._math_mode = None
         # 1) device clear (ignore transport that lacks .clear)
         try:
             self.s.clear()          # pyvisa Resource.clear()

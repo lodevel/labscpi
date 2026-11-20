@@ -43,16 +43,14 @@ class RigolScope(BrandAdapter):
     def set_channel_coupling(self, ch: int, mode: str) -> None:
         self.s.write(f":{self._chan(ch)}:COUP {mode.upper()}")
 
-    def get_trigger_status(self):
-        stat = self.s.query(":TRIG:STAT?").strip().endswith("STOP")
-        return stat
-
     def set_time_position(self, sec: float) -> None:
         self.s.write(f":TIM:OFFS {sec}")
 
-    # Trigger
+    # Trigger: a single acquisition is done when :TRIG:STAT? reads STOP.
     TRIG_LEVEL_CMD = ":TRIG:EDGE:LEVel"
     TRIG_FORCE_CMD = ":TFORCe"
+    TRIG_STATUS_QUERY = ":TRIG:STAT?"
+    TRIG_DONE = ("STOP",)
 
     # Math channels: the base MATH_TOKEN, ``MATH<n>`` (``:MATH<n>:SCALe``, measure source ``MATH<n>``).
 
@@ -113,15 +111,14 @@ class RigolMSO2k4k(RigolScope):
     # :CALCulate:MODE picks the operation or OFF, and each operation has its own :SA / :SB sources
     # and :VSCale / :VOFFset (DS2000 Programming Guide, :CALCulate).
     SINGLE_MATH = True
-    MATH_NS = ":CALCulate:{mode}"
     MATH_MODE_QUERY = ":CALCulate:MODE?"
     TOKEN_MAP = RigolScope.TOKEN_MAP | {
-        "math": RigolScope.TOKEN_MAP["math"] | {"SUBTRACT": "SUB", "MULTIPLY": "MULTiply", "DIVIDE": "DIVision"},
-        "math_cmd": RigolScope.TOKEN_MAP["math_cmd"] | {
-            "SCALE": "{ns}:VSCale", "OFFSET": "{ns}:VOFFset", "SOURCE": "{ns}:S{ab}",
-            "SHOW": ":CALCulate:MODE {mode}", "HIDE": ":CALCulate:MODE OFF", "SHOWN": ":CALCulate:MODE?",
-            "OPERATOR": ":CALCulate:MODE",
-        },
+        "math": RigolScope.TOKEN_MAP["math"] | {"SUBTRACT": "SUB", "DIVIDE": "DIVision"},
+    }
+    MATH_CMD = RigolScope.MATH_CMD | {
+        "SCALE": ":CALCulate:{mode}:VSCale", "OFFSET": ":CALCulate:{mode}:VOFFset",
+        "SOURCE": ":CALCulate:{mode}:S{ab}", "OPERATOR": ":CALCulate:MODE",
+        "SHOW": ":CALCulate:MODE {mode}", "HIDE": ":CALCulate:MODE OFF", "SHOWN": ":CALCulate:MODE?",
     }
 
 
