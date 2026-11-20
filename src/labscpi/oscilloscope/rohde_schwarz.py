@@ -1,132 +1,116 @@
-"""Rohde & Schwarz oscilloscope adapter — moved VERBATIM from
-labscpi.oscilloscope_scpi. RohdeSchwarzScope is the brand's ONE general
-adapter (no MODEL_PATTERNS): it wins stage 1 of pick_adapter on the IDN
-vendor field; there are no R&S model adapters yet. Its commands follow the R&S RTB 2 User
-Manual 1333.1611.02 v15 (RTM3000 and RTA4000 share them); untested on hardware.
+"""Rohde & Schwarz oscilloscope adapter. RohdeSchwarzScope is the brand's ONE
+general adapter (no MODEL_PATTERNS): it wins stage 1 of pick_adapter on the IDN
+vendor field; there are no R&S model adapters yet. Written from the R&S RTB 2
+User Manual, untested on hardware.
 """
 from __future__ import annotations
 
-import re
-
-from .base import SOURCE_RE, BaseAdapter, BrandAdapter, MathOperator, Measure, TriggerSlope, TriggerSweepMode
+from .base import BaseAdapter, BrandAdapter, Measure, TriggerSweepMode
 
 class RohdeSchwarzScope(BrandAdapter):
     brand = "Rohde&Schwarz"
     vendor_aliases = ("R&S", "R\u0026S", "ROHDE")
 
+    # Commands of the RTB 2000 / RTM3000 / RTA4000 (R&S RTB 2 User Manual, remote commands).
     TOKEN_MAP = BaseAdapter.TOKEN_MAP | {
-        # R&S RTx/RTB hardware exposes bare :MEAS:DEL / :MEAS:PHASe and
-        # has no edge-locked items. The grammar still requires the
-        # operator to author with an explicit edge (RR_/RF_/FR_/FF_);
-        # at the wire level we collapse all 8 onto the bare commands
-        # so the scope's last-configured edges (set earlier in the
-        # procedure) carry the operator's edge intent. Vendors adding
-        # native edge-locked commands later can override this.
-        # MEASurement<m>:MAIN types (RTB 2 UM 1333.1611.02 v15, p.387-389).
+        # MEASurement:MAIN types. A delay's edges go by MEASurement:DELay:SLOPe
+        # ("delay_edge"); a phase has none, so the four phase kinds are one.
         "measure": BaseAdapter.TOKEN_MAP["measure"] | {
             "VPP": "PEAK", "VMAX": "UPEakvalue", "VMIN": "LPEakvalue", "TOP": "HIGH", "BASE": "LOW",
-            "AVG": "MEAN", "RMS": "RMS", "FREQ": "FREQuency", "PERIOD": "PERiod",
-            "RISE": "RTIMe", "FALL": "FTIMe", "PDUTY": "PDCYcle", "NDUTY": "NDCYcle",
-            "PWID": "PPWidth", "NWID": "NPWidth",
+            "AVG": "MEAN", "FREQ": "FREQuency", "PERIOD": "PERiod", "RISE": "RTIMe", "FALL": "FTIMe",
+            "PDUTY": "PDCYcle", "NDUTY": "NDCYcle", "PWID": "PPWidth", "NWID": "NPWidth",
             "RR_DELAY": "DEL", "RF_DELAY": "DEL",
             "FR_DELAY": "DEL", "FF_DELAY": "DEL",
             "RR_PHASE": "PHASe", "RF_PHASE": "PHASe",
             "FR_PHASE": "PHASe", "FF_PHASE": "PHASe",
         },
-        "slope": BaseAdapter.TOKEN_MAP["slope"] | {"BOTH": "EITHer"},  # TRIGger:A:EDGE:SLOPe p.334
+        "slope": BaseAdapter.TOKEN_MAP["slope"] | {"BOTH": "EITHer"},
+        "delay_edge": {"R": "POSitive", "F": "NEGative"},
+        "meas_stat": {"MEAN": "AVG", "MIN": "NPEak", "MAX": "PPEak", "STD": "STDDev"},
+        # Math is an expression, SUB(CH1,CH2); a source is CH<n> / MA<n>; EXTernanalog is level input 5.
+        "math": BaseAdapter.TOKEN_MAP["math"] | {"SUBTRACT": "SUB", "MULTIPLY": "MUL", "DIVIDE": "DIV"},
+        "source": {"CHAN": "CH", "MATH": "MA"},
+        "trig_input": {"EXT": "5"},
+        "channel_cmd": BaseAdapter.TOKEN_MAP["channel_cmd"] | {
+            "SHOW": ":{chan}:STATe ON", "HIDE": ":{chan}:STATe OFF", "SHOWN": ":{chan}:STATe?",
+        },
+        "math_cmd": BaseAdapter.TOKEN_MAP["math_cmd"] | {
+            "OFFSET": "{ns}:POSition",
+            "SHOW": "{ns}:STATe ON", "HIDE": "{ns}:STATe OFF", "SHOWN": "{ns}:STATe?",
+            "DEFINE": '{ns}:EXPRession:DEFine "{op}({a},{b})"',
+        },
     }
 
-    # Math channel n is CALCulate:MATH<n> (RTB 2 User Manual 1333.1611.02 v15 §16.6.2; RTM3000, RTA4000
-    # the same): :SCALe in V/div (p.352), :STATe (p.350). As a source (MEASurement<m>:SOURce, p.389) a
-    # channel is CH<n> and a math channel MA<n>.
+    # Math channel n is CALCulate:MATH<n>; its offset is its position, in divisions of its scale.
+    # The sign (owner to confirm): +1 moves the trace up; -1 would follow the analog offset.
     MATH_TOKEN = "CALCulate:MATH"
-    # The expression's operation (CALCulate:MATH<m>[:EXPRession][:DEFine], p.351).
-    _EXPRESSION = {"ADD": "ADD", "SUBTRACT": "SUB", "MULTIPLY": "MUL", "DIVIDE": "DIV"}
+    MATH_OFFSET_IN_DIVISIONS = True
+    MATH_OFFSET_SIGN = 1
 
-    def set_math_function(self, math: int, op: MathOperator | str, src_a: str, src_b: str) -> None:
-        # CALCulate:MATH<m>[:EXPRession][:DEFine] "SUB(CH1,CH2)" (p.350-351)
-        key = op.value if hasattr(op, "value") else str(op).upper()
-        expr = f"{self._EXPRESSION.get(key, key)}({self.source_token(src_a)},{self.source_token(src_b)})"
-        self.s.write(f'{self._math_ns(math)}:EXPR:DEF "{expr}"')
-
-    # A math channel's offset is its vertical position, in divisions (CALCulate:MATH<m>:POSition, p.352):
-    # volts = divisions x its scale (CALCulate:MATH<m>:SCALe, V/div).
-    def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
-        if not math:
-            return super().set_channel_offset(ch, volts)
-        self.s.write(f"{self._math_ns(ch)}:POS {volts / self.get_channel_scale(ch, math=True)}")
-
-    def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
-        if not math:
-            return super().get_channel_offset(ch)
-        return float(self.s.query(f"{self._math_ns(ch)}:POS?")) * self.get_channel_scale(ch, math=True)
-
-    def source_token(self, src: str) -> str:
-        m = SOURCE_RE.fullmatch(src)
-        return f"{'CH' if m.group(1) == 'CHAN' else 'MA'}{m.group(2)}" if m else src
-
-    # --- Trigger: the A trigger (§16.5, p.332-334) ---
-    def set_trigger(self, *, edge_src: str, level: float | None = None, slope: TriggerSlope | str | None = None) -> None:
-        src = self.source_token(edge_src)
-        self.s.write(":TRIGger:A:TYPE EDGE")                                   # TRIGger:A:TYPE p.333
-        self.s.write(f":TRIGger:A:SOURce {src}")                               # TRIGger:A:SOURce p.332
-        if level is not None:
-            # TRIGger:A:LEVel<n>[:VALue] p.334: n is the analog channel, 5 the external input.
-            m = re.fullmatch(r"CH([1-9][0-9]*)", src)
-            n = m.group(1) if m else ("5" if src.upper().startswith("EXT") else "")
-            self.s.write(f":TRIGger:A:LEVel{n} {level}")
-        if slope is not None:
-            self.s.write(f":TRIGger:A:EDGE:SLOPe {self._tok('slope', slope)}")  # TRIGger:A:EDGE:SLOPe p.334
+    # Trigger: the A trigger; its level is per input (TRIGger:A:LEVel<n>). A single acquisition
+    # is done when ACQuire:STATe? reads COMPlete; *TRG forces a trigger.
+    TRIG_STATUS_QUERY = ":ACQuire:STATe?"
+    TRIG_DONE = ("COMP",)
+    TRIG_FORCE_CMD = "*TRG"
+    TRIG_TYPE_CMD = ":TRIGger:A:TYPE EDGE"
+    TRIG_SOURCE_CMD = ":TRIGger:A:SOURce"
+    TRIG_LEVEL_CMD = ":TRIGger:A:LEVel{input}"
+    TRIG_SLOPE_CMD = ":TRIGger:A:EDGE:SLOPe"
+    TRIG_SWEEP_CMD = ":TRIGger:A:MODE"
 
     def set_trigger_sweep(self, mode: TriggerSweepMode | str) -> None:
-        token = self._tok('trig_sweep', mode)
-        if token == "SINGLE":
-            self.s.write(":SINGle")                                             # SINGle p.314
-        else:
-            self.s.write(f":TRIGger:A:MODE {token}")                           # TRIGger:A:MODE AUTO|NORMal p.332
+        # The trigger mode is AUTO or NORMal; a single acquisition is the SINGle command, which
+        # completes only on a trigger: no *OPC? wait.
+        if self._tok('trig_sweep', mode) == "SINGLE":
+            with self.s.suspend_opc():
+                self.s.write(":SINGle")
+            return
+        super().set_trigger_sweep(mode)
 
-    def get_trigger_sweep(self) -> TriggerSweepMode | str:
-        return self._untok('trig_sweep', self.s.query(":TRIGger:A:MODE?").strip())
+    # Measurements: one measurement place (MEASurement<m>, 1..8) per measurement, set up once
+    # (the places are taken in turn); its results wait for a valid acquisition (TIMeout:AUTO).
+    MEAS_PLACE = ":MEASurement{n}"
+    MEAS_PLACES = 8
 
-    # --- Measurements: place 1 (MEASurement<m>, §16.7.2, p.386-394) ---
-    _MEAS = ":MEASurement1"
+    def __init__(self, s, idn: str):
+        super().__init__(s, idn)
+        self._meas_places: dict[tuple, str] = {}    # (type, source, source 2) -> its place
+        self._meas_count = 0
 
-    def _meas_setup(self, kind: Measure | str, src: str, src2: str | None) -> None:
-        t = self._meas_token(kind)
-        self.s.write(f"{self._MEAS}:MAIN {t}")                                  # MEASurement<m>:MAIN p.387
-        sources = self.source_token(src) + ("" if src2 is None else f",{self.source_token(src2)}")
-        self.s.write(f"{self._MEAS}:SOURce {sources}")                          # MEASurement<m>:SOURce p.389
-        k = kind.value if hasattr(kind, "value") else str(kind).upper()
-        if k.endswith("_DELAY"):                                                # MEASurement<m>:DELay:SLOPe p.389
-            edge = {"R": "POSitive", "F": "NEGative"}
-            self.s.write(f"{self._MEAS}:DELay:SLOPe {edge[k[0]]},{edge[k[1]]}")
-        self.s.write(f"{self._MEAS}:ENABle ON")                                 # MEASurement<m>[:ENABle] p.386
+    def _meas_place(self, kind: Measure | str, src: str, src2: str | None) -> str:
+        key = (self._meas_token(kind), self.source_token(src), src2 and self.source_token(src2))
+        if key not in self._meas_places:
+            place = self.MEAS_PLACE.format(n=self._meas_count % self.MEAS_PLACES + 1)
+            self._meas_count += 1
+            self._meas_places = {k: p for k, p in self._meas_places.items() if p != place}
+            self._meas_places[key] = place
+            t, s1, s2 = key
+            self.s.write(f"{place}:MAIN {t}")
+            self.s.write(f"{place}:SOURce {s1}" + (f",{s2}" if s2 else ""))
+            k = self._key(kind)
+            if k.endswith("_DELAY"):
+                self.s.write(f"{place}:DELay:SLOPe {self._tok('delay_edge', k[0])},{self._tok('delay_edge', k[1])}")
+            self.s.write(f"{place}:TIMeout:AUTO ON")
+            self.s.write(f"{place}:ENABle ON")
+        return self._meas_places[key]
 
     def enable_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None):
-        self._meas_setup(kind, src, src2)
+        self._meas_place(kind, src, src2)
 
     def get_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> float:
-        self._meas_setup(kind, src, src2)
-        return self._parse_float(self.s.query(f"{self._MEAS}:RESult?"))         # MEASurement<m>:RESult[:ACTual]? p.391
+        return self._parse_float(self.s.query(f"{self._meas_place(kind, src, src2)}:RESult?"))
 
     def enable_measure_stats(self, on: bool = True) -> None:
-        self.s.write(f"{self._MEAS}:STATistics {self._bstr(on)}")               # MEASurement<m>:STATistics[:ENABle] p.390
+        self.s.write(f"{self.MEAS_PLACE.format(n=1)}:STATistics {self._bstr(on)}")   # for all places
 
     def clear_measure_stats(self) -> None:
-        self.s.write(f"{self._MEAS}:STATistics:RESet")                          # MEASurement<m>:STATistics:RESet p.390
+        for place in sorted(set(self._meas_places.values())) or [self.MEAS_PLACE.format(n=1)]:
+            self.s.write(f"{place}:STATistics:RESet")
 
     def measure_stats(self, kind: Measure | str, src: str = "CHAN1") -> dict:
-        # MEASurement<m>:RESult:AVG? / :NPEak? / :PPEak? / :STDDev? p.392-393
-        self._meas_setup(kind, src, None)
-        q = {"MEAN": "AVG", "MIN": "NPEak", "MAX": "PPEak", "STD": "STDDev"}
-        return {stat: self._parse_float(self.s.query(f"{self._MEAS}:RESult:{word}?")) for stat, word in q.items()}
-
-    # A channel or math channel is shown with :STATe (CHANnel<m>:STATe, CALCulate:MATH<m>:STATe).
-    def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
-        self.s.write(f":{self._chan(ch, math)}:STAT {self._bstr(on)}")
-
-    def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
-        return self._parse_bool(self.s.query(f":{self._chan(ch, math)}:STAT?"))
+        place = self._meas_place(kind, src, None)
+        return {stat: self._parse_float(self.s.query(f"{place}:RESult:{word}?"))
+                for stat, word in self.TOKEN_MAP["meas_stat"].items()}
 
     def screenshot_png(self) -> bytes:
         self.s.write(":HCOP:DEV:LANG PNG")

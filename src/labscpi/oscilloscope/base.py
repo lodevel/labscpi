@@ -353,9 +353,23 @@ class BaseAdapter:
             "MAXIMUM":"MAXimum","MINIMUM":"MINimum","PEAK":"PEAK","MAXHOLD":"MAXHold","MINHOLD":"MINHold",
             "TREND":"TRENd","BTIMING":"BTIMing","BSTATE":"BSTate","SERCHART":"SERChart"
         },
+        # Channel commands, templates filled with {chan}: the channel token (CHAN<n>). A math
+        # channel's are filled with {ns}, its header (MATH_NS), {mode} where the model names it by
+        # its operation, {slot} 1 or 2 ({ab} A or B), and DEFINE, a one-command definition
+        # {op}({a},{b}) where the model has one (else None).
+        "channel_cmd": {
+            "SCALE": ":{chan}:SCAL", "OFFSET": ":{chan}:OFFS",
+            "SHOW": ":{chan}:DISP ON", "HIDE": ":{chan}:DISP OFF", "SHOWN": ":{chan}:DISP?",
+        },
+        "math_cmd": {
+            "SCALE": "{ns}:SCAL", "OFFSET": "{ns}:OFFS",
+            "SHOW": "{ns}:DISP ON", "HIDE": "{ns}:DISP OFF", "SHOWN": "{ns}:DISP?",
+            "SOURCE": "{ns}:SOUR{slot}", "OPERATOR": "{ns}:OPER", "DEFINE": None,
+        },
         # optional families you can add later:
         # "coupling": {"DC":"DC","AC":"AC","GND":"GND"},
-        # "slope": {"POS":"POS","NEG":"NEG"},
+        # "source": {"CHAN":"CH","MATH":"MA"}  (a source's word where it differs from the channel token)
+        # "trig_input": {"EXT":"5"}  ({input} of TRIG_LEVEL_CMD where the source has no number)
     }
 
     def __init__(self, s: _Session, idn: str):
@@ -377,8 +391,13 @@ class BaseAdapter:
         return u in {"1", "ON", "TRUE"}
 
     
+    @staticmethod
+    def _key(v) -> str:
+        """A token family's key for ``v``: an enum's value, or the text upper-cased."""
+        return v.value if hasattr(v, "value") else str(v).upper()
+
     def _tok(self, family: str, v, *, strict: bool = True) -> str:
-        k = v.value if hasattr(v, "value") else str(v).upper()
+        k = self._key(v)
         fam = self.TOKEN_MAP.get(family, {})
         if not strict:
             return fam.get(k, k)  # passthrough if unmapped
@@ -396,10 +415,10 @@ class BaseAdapter:
 
     def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
         """Show/hide a channel (an analog one, or math channel ``ch`` with ``math=True``) on screen."""
-        self.s.write(f":{self._chan(ch, math)}:DISP {self._bstr(on)}")
+        self.s.write(self._cmd("SHOW" if on else "HIDE", ch, math))
 
     def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
-        return self._parse_bool(self.s.query(f":{self._chan(ch, math)}:DISP?"))
+        return self.s.query(self._cmd("SHOWN", ch, math)).strip().upper() not in ("0", "OFF")
 
 
     # Timebase
@@ -413,11 +432,39 @@ class BaseAdapter:
         self.s.write(f":TIM:POS {sec}")
 
     # Vertical
-    # A model's math-channel header (its `math=True` channel token); the number follows it.
+    # MATH_TOKEN: a model's math-channel token, the number following it; MATH_NS: its header.
     # SINGLE_MATH: a model with one math channel, which its manual names bare (`MATH`, not
-    # `MATH1`); a higher number is still sent numbered, and the instrument answers.
+    # `MATH1`); a higher number is still sent numbered, in the common form, and the instrument answers.
+    # MATH_MODE_QUERY: a model naming its math commands by the operation ({mode}): the one this
+    # driver set, else the scope's (read once, while it is not OFF).
+    # MATH_OFFSET_IN_DIVISIONS: the math offset is set in divisions of the math scale, the
+    # MATH_OFFSET_SIGN way (+1: a positive offset moves the trace up).
     MATH_TOKEN = "MATH"
+    MATH_NS = ":{chan}"
     SINGLE_MATH = False
+    MATH_MODE_QUERY: str | None = None
+    MATH_OFFSET_IN_DIVISIONS = False
+    MATH_OFFSET_SIGN = 1
+    _math_mode: str | None = None
+
+    def math_mode(self) -> str:
+        if self._math_mode is None:
+            mode = self.s.query(self.MATH_MODE_QUERY).strip()
+            if mode.upper() != "OFF":
+                self._math_mode = mode
+            return mode
+        return self._math_mode
+
+    def _cmd(self, name: str, ch: int, math: bool = False, **fields) -> str:
+        """Channel ``ch``'s ``name`` command from the model's template (TOKEN_MAP "channel_cmd", or
+        "math_cmd" for a math channel; a one-math model's other numbers keep the common form)."""
+        if not math:
+            return self.TOKEN_MAP["channel_cmd"][name].format(chan=self._chan(ch), **fields)
+        model = BaseAdapter if self.SINGLE_MATH and ch != 1 else self
+        if model.MATH_MODE_QUERY:
+            fields["mode"] = self.math_mode()
+        ns = model.MATH_NS.format(chan=self._chan(ch, True), **fields)
+        return model.TOKEN_MAP["math_cmd"][name].format(ns=ns, **fields)
 
     def _chan(self, ch: int, math: bool = False) -> str:
         """Channel ``ch``'s token: ``CHAN<ch>``, or this model's math channel ``ch`` when ``math``."""
@@ -429,20 +476,27 @@ class BaseAdapter:
     def source_token(self, src: str) -> str:
         """A source as a procedure names it (``CHAN<n>``, ``MATH<n>``) -> this model's token; anything else as given."""
         m = SOURCE_RE.fullmatch(src)
-        return self._chan(int(m.group(2)), m.group(1) == "MATH") if m else src
+        if not m:
+            return src
+        word = self.TOKEN_MAP.get("source", {}).get(m.group(1))
+        return f"{word}{m.group(2)}" if word else self._chan(int(m.group(2)), m.group(1) == "MATH")
 
     def get_channel_scale(self, ch: int, *, math: bool = False) -> float:
-        return float(self.s.query(f":{self._chan(ch, math)}:SCAL?"))
+        return float(self.s.query(f"{self._cmd('SCALE', ch, math)}?"))
 
     def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
-        return float(self.s.query(f":{self._chan(ch, math)}:OFFS?"))
-
+        offset = float(self.s.query(f"{self._cmd('OFFSET', ch, math)}?"))
+        if math and self.MATH_OFFSET_IN_DIVISIONS:
+            offset *= self.MATH_OFFSET_SIGN * self.get_channel_scale(ch, math=True)
+        return offset
 
     def set_channel_scale(self, ch: int, v_per_div: float, *, math: bool = False) -> None:
-        self.s.write(f":{self._chan(ch, math)}:SCAL {v_per_div}")
+        self.s.write(f"{self._cmd('SCALE', ch, math)} {v_per_div}")
 
     def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
-        self.s.write(f":{self._chan(ch, math)}:OFFS {volts}")
+        if math and self.MATH_OFFSET_IN_DIVISIONS:
+            volts *= self.MATH_OFFSET_SIGN / self.get_channel_scale(ch, math=True)
+        self.s.write(f"{self._cmd('OFFSET', ch, math)} {volts}")
 
     def set_channel_coupling(self, ch: int, mode: str) -> None:
         token = self._tok('coupling', mode, strict=False)
@@ -472,31 +526,43 @@ class BaseAdapter:
         return 1/self.get_probe_attenuation(ch)
 
     # Trigger
-    # The level command differs by brand (RigolScope overrides it).
+    # The commands differ by brand (RigolScope: the level). TRIG_LEVEL_CMD may name its input,
+    # {input}: an analog source's number, else TOKEN_MAP "trig_input" (else the source itself).
+    TRIG_TYPE_CMD = ":TRIG:MODE EDGE"
+    TRIG_SOURCE_CMD = ":TRIG:EDGE:SOUR"
     TRIG_LEVEL_CMD = ":TRIG:LEV"
+    TRIG_SLOPE_CMD = ":TRIG:EDGE:SLOP"
+    TRIG_SWEEP_CMD = ":TRIG:SWE"
 
     def set_trigger(self, *, edge_src: str, level: float | None = None, slope: TriggerSlope | str | None = None) -> None:
         """Edge trigger on ``edge_src``. A ``level`` / ``slope`` left None is not written: the scope keeps its own."""
-        self.s.write(":TRIG:MODE EDGE")
-        self.s.write(f":TRIG:EDGE:SOUR {self.source_token(edge_src)}")
+        src = self.source_token(edge_src)
+        self.s.write(self.TRIG_TYPE_CMD)
+        self.s.write(f"{self.TRIG_SOURCE_CMD} {src}")
         if level is not None:
-            self.s.write(f"{self.TRIG_LEVEL_CMD} {level}")
+            m = SOURCE_RE.fullmatch(edge_src)
+            inp = m.group(2) if m and m.group(1) == "CHAN" else self.TOKEN_MAP.get("trig_input", {}).get(src, src)
+            self.s.write(f"{self.TRIG_LEVEL_CMD.format(input=inp)} {level}")
         if slope is not None:
-            self.s.write(f":TRIG:EDGE:SLOP {self._tok('slope', slope)}")
+            self.s.write(f"{self.TRIG_SLOPE_CMD} {self._tok('slope', slope)}")
 
     def set_trigger_sweep(self, mode: TriggerSweepMode | str) -> None:
         token = self._tok('trig_sweep', mode)
-        self.s.write(f":TRIG:SWE {token}")
+        self.s.write(f"{self.TRIG_SWEEP_CMD} {token}")
 
     def get_trigger_sweep(self) -> TriggerSweepMode | str:
-        tok = self.s.query(":TRIG:SWE?").strip()
+        tok = self.s.query(f"{self.TRIG_SWEEP_CMD}?").strip()
         return self._untok('trig_sweep', tok)
 
+    # Trigger status: TRIG_STATUS_QUERY answers one of TRIG_DONE once a trigger occurred
+    # (:TER? returns "1" when a trigger event occurred since last clear, and clears it).
+    TRIG_STATUS_QUERY = ":TER?"
+    TRIG_DONE: tuple[str, ...] = ("1", "ON", "TRUE")
+    TRIG_FORCE_CMD = ":TRIGger:FORCe"
+
     def get_trigger_status(self) -> bool:
-        """True if a trigger occurred since last read. Clears the event register."""
-        s = self.s.query(":TER?").strip()
-        # :TER? returns "1" when a trigger event occurred since last clear, else "0".
-        return s.startswith(("1", "ON", "TRUE"))
+        """True if a trigger occurred since last read."""
+        return self.s.query(self.TRIG_STATUS_QUERY).strip().upper().startswith(self.TRIG_DONE)
     
 
 
@@ -513,29 +579,30 @@ class BaseAdapter:
             self.s.write(":SING")
             self.get_trigger_status()  # clears TER
 
-    def force_trigger(self) -> None: self.s.write(":TRIGger:FORCe")
+    def force_trigger(self) -> None: self.s.write(self.TRIG_FORCE_CMD)
 
-    # Math
-    def _math_ns(self, math: int | str) -> str:
-        return f":{self._chan(int(math), math=True)}"
-
+    # Math: a math channel's definition (its display is the channel functions with math=True)
     def set_math_source(self, math: int, slot: int, src: str) -> None:
         if slot not in (1, 2): raise ValueError("slot must be 1 or 2")
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:SOUR{slot} {self.source_token(src)}")
+        cmd = self._cmd("SOURCE", int(math), True, slot=slot, ab="AB"[slot - 1])
+        self.s.write(f"{cmd} {self.source_token(src)}")
 
     def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:OPER {self._tok('math', op)}")
+        token = self._tok('math', op)
+        if self.MATH_MODE_QUERY and int(math) == 1:
+            self._math_mode = token                    # the operation its math commands are named by
+        self.s.write(f"{self._cmd('OPERATOR', int(math), True)} {token}")
 
     def set_math_function(self, math: int, op: MathOperator | str, src_a: str, src_b: str) -> None:
-        """Math channel ``math`` = ``src_a <op> src_b`` (sources CHAN<n> / MATH<n>): its operation, then
-        its two sources. A model whose manual defines it otherwise (an expression) overrides this."""
+        """Math channel ``math`` = ``src_a <op> src_b`` (sources CHAN<n> / MATH<n>): the model's one
+        DEFINE command where it has one, else its operation then its two sources."""
+        if self.TOKEN_MAP["math_cmd"]["DEFINE"]:
+            self.s.write(self._cmd("DEFINE", int(math), True, op=self._tok('math', op, strict=False),
+                                   a=self.source_token(src_a), b=self.source_token(src_b)))
+            return
         self.set_math_operator(math, op)
         self.set_math_source(math, 1, src_a)
         self.set_math_source(math, 2, src_b)
-
-    # A math channel's display (scale, offset, on/off) is set by the channel functions with math=True.
 
 
 

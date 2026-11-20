@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .base import BaseAdapter, BrandAdapter, MathOperator, Measure, NotSupportedError
+from .base import BaseAdapter, BrandAdapter, Measure, NotSupportedError
 
 class KeysightScope(BrandAdapter):
     brand = "KEYSIGHT TECHNOLOGIES"
@@ -29,6 +29,7 @@ class KeysightScope(BrandAdapter):
             "RR_PHASE": "PHASe", "RF_PHASE": "PHASe",
             "FR_PHASE": "PHASe", "FF_PHASE": "PHASe",
             },
+        "math_cmd": BaseAdapter.TOKEN_MAP["math_cmd"] | {"OPERATOR": "{ns}:OPERation"},
     }
 
 
@@ -83,18 +84,13 @@ class KeysightScope(BrandAdapter):
     def get_trigger_status(self) -> bool:
         return self.s.query(":TER?").strip().endswith("1")
 
-    # Math channels are FUNCtion<n> (``:FUNCtion<n>:SCALe``, measure source ``FUNCtion<n>``): the
-    # 4-math 3000T/4000X/6000X (3000T PG v04.00 p.368, :FUNCtion<m>:SCALe p.396), where a bare
-    # :FUNCtion means FUNCtion2 (obsolete table p.1176).
+    # Math channels are FUNCtion<n>, also as a measure source: the 4-math 3000T / 4000 X / 6000 X,
+    # where a bare :FUNCtion means FUNCtion2 (3000T X-Series Programmer's Guide, :FUNCtion<m>).
     MATH_TOKEN = "FUNCtion"
-
-    def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:OPERation {self._tok('math', op)}")
 
 
 class KeysightSingleMath(KeysightScope):
-    # InfiniiVision 2000 X / 3000 X (A models): one math function, named bare (:FUNCtion:SCALe,
-    # measure source FUNCtion; 2000 X PG v02.30 p.278, :MEASure:SOURce p.361).
+    # InfiniiVision 2000 X / 3000 X (A models): one math function, named bare, also as a measure
+    # source (2000 X-Series Programmer's Guide, :FUNCtion).
     MODEL_PATTERNS = (re.compile(r"^(DSO|MSO)-?X ?[23]\d{3}A$", re.I),)
     SINGLE_MATH = True

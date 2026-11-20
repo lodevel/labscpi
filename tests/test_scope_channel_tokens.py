@@ -4,6 +4,8 @@ both kinds where it builds the channel token. A source named as the procedure na
 through: only the instrument can say it has no such channel."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import pytest
 
 from labscpi import Oscilloscope
@@ -25,6 +27,27 @@ class _Session:
     def query(self, cmd):
         self.sent.append(cmd)
         return self.answers.get(cmd, "1")
+
+    def suspend_opc(self):
+        self.sent.append("<no *OPC? wait>")
+        return nullcontext()
+
+
+class _CalculateScope(_Session):
+    """A Rigol 2000/4000 whose :CALCulate:MODE? answers the mode last written."""
+
+    def __init__(self, mode):
+        super().__init__()
+        self.mode = mode
+
+    def write(self, cmd):
+        super().write(cmd)
+        if cmd.startswith(":CALCulate:MODE "):
+            self.mode = cmd.split()[-1]
+
+    def query(self, cmd):
+        self.sent.append(cmd)
+        return self.mode if cmd == ":CALCulate:MODE?" else "1"
 
 
 # Each model's math-channel header, from its programming manual (analog is CHAN<n> everywhere).
@@ -82,7 +105,7 @@ def test_a_math_channel_is_shown_or_hidden_by_its_models_token(cls):
     a = _adapter(cls)
     a.set_channel_enabled(1, False, math=True)
     a.set_channel_enabled(3, True, math=True)
-    word = "STAT" if cls is RohdeSchwarzScope else "DISP"     # R&S: :STATe (CALCulate:MATH<m>:STATe)
+    word = "STATe" if cls is RohdeSchwarzScope else "DISP"    # R&S: :STATe (CALCulate:MATH<m>:STATe)
     assert a.s.sent == [f":{_math(cls, 1)}:{word} OFF", f":{_math(cls, 3)}:{word} ON"]
 
 
@@ -100,44 +123,70 @@ def test_a_math_definition_is_its_operation_then_its_sources_in_the_models_spell
     a = _adapter(cls)
     a.set_math_function(2, "SUBTRACT", "CHAN5", "MATH1")
     sub = "SUBTract" if cls is BaseAdapter else "SUBT"
-    assert a.s.sent == [f":{_math(cls, 2)}:{'OPERation' if MATH[cls] == 'FUNCtion' else 'OPER'} {sub}",
+    oper = "OPERation" if cls is KeysightScope else "OPER"     # a one-math model's math 2: the common form
+    assert a.s.sent == [f":{_math(cls, 2)}:{oper} {sub}",
                         f":{_math(cls, 2)}:SOUR1 {_src(cls, 'CHAN', 5)}",
                         f":{_math(cls, 2)}:SOUR2 {_src(cls, 'MATH', 1)}"]
 
 
 # --- Rigol DS/MSO2000(A), DS/MSO4000: math 1 is the :CALCulate subsystem (DS2000 PG p.2-70 on) ---
 
+def _writes(a):
+    return [c for c in a.s.sent if not c.endswith("?")]
+
+
 def test_rigol_2k4k_defines_its_math_with_calculate_mode_and_the_operations_sources():
-    a = _adapter(RigolMSO2k4k, **{":CALCulate_MODE?": "SUB"})
+    a = RigolMSO2k4k(_CalculateScope("OFF"), "IDN")
     a.set_math_function(1, "SUBTRACT", "CHAN1", "CHAN2")
-    assert a.s.sent == [":CALCulate:MODE SUB",
-                        ":CALCulate:MODE?", ":CALCulate:SUB:SA CHAN1",
-                        ":CALCulate:MODE?", ":CALCulate:SUB:SB CHAN2"]
+    assert _writes(a) == [":CALCulate:MODE SUB", ":CALCulate:SUB:SA CHAN1", ":CALCulate:SUB:SB CHAN2"]
 
 
 @pytest.mark.parametrize("op, mode", [("ADD", "ADD"), ("MULTIPLY", "MULTiply"), ("DIVIDE", "DIVision")])
 def test_rigol_2k4k_names_each_operation_as_calculate_mode_does(op, mode):
     a = _adapter(RigolMSO2k4k)
     a.set_math_operator(1, op)
-    assert a.s.sent == [f":CALCulate:MODE {mode}"]
+    assert _writes(a) == [f":CALCulate:MODE {mode}"]
 
 
-def test_rigol_2k4k_scales_and_offsets_its_math_under_the_current_operation():
+def test_rigol_2k4k_scales_and_offsets_its_math_under_the_scopes_operation_read_once():
     a = _adapter(RigolMSO2k4k, **{":CALCulate_MODE?": "MULT", ":CALCulate_MULT_VSCale?": "2.0"})
     a.set_channel_scale(1, 0.5, math=True)
     a.set_channel_offset(1, -1.0, math=True)
     assert a.get_channel_scale(1, math=True) == 2.0
-    assert [c for c in a.s.sent if not c.endswith("MODE?")] == [
-        ":CALCulate:MULT:VSCale 0.5", ":CALCulate:MULT:VOFFset -1.0", ":CALCulate:MULT:VSCale?"]
+    assert a.s.sent == [":CALCulate:MODE?", ":CALCulate:MULT:VSCale 0.5", ":CALCulate:MULT:VOFFset -1.0",
+                        ":CALCulate:MULT:VSCale?"]
 
 
-def test_rigol_2k4k_shows_its_math_with_its_operation_and_hides_it_with_off():
-    a = _adapter(RigolMSO2k4k, **{":CALCulate_MODE?": "OFF"})
-    a.set_math_operator(1, "DIVIDE")
+def test_rigol_2k4k_names_its_math_by_the_operation_it_set_without_asking():
+    a = _adapter(RigolMSO2k4k)
+    a.set_math_function(1, "SUBTRACT", "CHAN1", "CHAN2")
+    a.set_channel_scale(1, 0.5, math=True)
+    assert a.s.sent == [":CALCulate:MODE SUB", ":CALCulate:SUB:SA CHAN1", ":CALCulate:SUB:SB CHAN2",
+                        ":CALCulate:SUB:VSCale 0.5"]
+
+
+def test_rigol_2k4k_hides_its_math_with_off_and_keeps_its_operation_for_its_settings_and_its_show():
+    a = RigolMSO2k4k(_CalculateScope("ADD"), "IDN")      # an operation defined on the scope itself
     a.set_channel_enabled(1, False, math=True)
-    a.set_channel_enabled(1, True, math=True)
-    assert a.s.sent == [":CALCulate:MODE DIVision", ":CALCulate:MODE OFF", ":CALCulate:MODE DIVision"]
     assert a.is_channel_enabled(1, math=True) is False
+    a.set_channel_scale(1, 0.5, math=True)
+    a.set_channel_enabled(1, True, math=True)
+    assert a.is_channel_enabled(1, math=True) is True
+    assert _writes(a) == [":CALCulate:MODE OFF", ":CALCulate:ADD:VSCale 0.5", ":CALCulate:MODE ADD"]
+
+
+def test_rigol_2k4k_settings_of_a_math_it_defined_then_hid_go_under_its_operation():
+    a = RigolMSO2k4k(_CalculateScope("OFF"), "IDN")
+    a.set_math_function(1, "SUBTRACT", "CHAN1", "CHAN2")
+    a.set_channel_enabled(1, False, math=True)
+    a.set_channel_scale(1, 1.0, math=True)
+    assert _writes(a)[-2:] == [":CALCulate:MODE OFF", ":CALCulate:SUB:VSCale 1.0"]
+
+
+def test_rigol_names_a_division_div():
+    a = _adapter(RigolScope)
+    a.set_math_operator(1, "DIVIDE")
+    assert a.s.sent == [":MATH1:OPER DIV"]
 
 
 def test_rigol_2k4k_math_2_and_analog_channels_keep_the_common_form():
@@ -154,15 +203,15 @@ def test_rigol_2k4k_math_2_and_analog_channels_keep_the_common_form():
 def test_rs_defines_a_math_channel_by_its_expression(op, word):
     a = _adapter(RohdeSchwarzScope)
     a.set_math_function(2, op, "CHAN1", "MATH1")
-    assert a.s.sent == [f':CALCulate:MATH2:EXPR:DEF "{word}(CH1,MA1)"']
+    assert a.s.sent == [f':CALCulate:MATH2:EXPRession:DEFine "{word}(CH1,MA1)"']
 
 
 def test_rs_math_offset_is_its_position_in_divisions_of_its_scale():
-    a = _adapter(RohdeSchwarzScope, **{":CALCulate_MATH2_SCAL?": "0.5", ":CALCulate_MATH2_POS?": "-2"})
+    a = _adapter(RohdeSchwarzScope, **{":CALCulate_MATH2_SCAL?": "0.5", ":CALCulate_MATH2_POSition?": "-2"})
     a.set_channel_offset(2, -1.0, math=True)
     assert a.get_channel_offset(2, math=True) == -1.0
-    assert a.s.sent == [":CALCulate:MATH2:SCAL?", ":CALCulate:MATH2:POS -2.0",
-                        ":CALCulate:MATH2:POS?", ":CALCulate:MATH2:SCAL?"]
+    assert a.s.sent == [":CALCulate:MATH2:SCAL?", ":CALCulate:MATH2:POSition -2.0",
+                        ":CALCulate:MATH2:POSition?", ":CALCulate:MATH2:SCAL?"]
     analog = _adapter(RohdeSchwarzScope)
     analog.set_channel_offset(1, 0.3)
     assert analog.s.sent == [":CHAN1:OFFS 0.3"]
@@ -197,17 +246,20 @@ def test_rs_triggers_on_the_a_trigger_with_its_level_per_source():
     assert a.s.sent == [":TRIGger:A:TYPE EDGE", ":TRIGger:A:SOURce CH2", ":TRIGger:A:LEVel2 1.5",
                         ":TRIGger:A:EDGE:SLOPe EITHer",
                         ":TRIGger:A:TYPE EDGE", ":TRIGger:A:SOURce EXT", ":TRIGger:A:LEVel5 0.5",
-                        ":TRIGger:A:MODE NORM", ":SINGle"]
+                        ":TRIGger:A:MODE NORM", "<no *OPC? wait>", ":SINGle"]
 
 
-def test_rs_measures_on_measurement_place_1():
+def test_rs_gives_each_measurement_its_own_place_set_up_once():
     a = _adapter(RohdeSchwarzScope, **{":MEASurement1_RESult?": "2.5"})
     assert a.get_measure("AVG", "MATH1") == 2.5
     a.enable_measure("RF_DELAY", "CHAN1", "CHAN2")
-    assert a.s.sent == [":MEASurement1:MAIN MEAN", ":MEASurement1:SOURce MA1", ":MEASurement1:ENABle ON",
-                        ":MEASurement1:RESult?",
-                        ":MEASurement1:MAIN DEL", ":MEASurement1:SOURce CH1,CH2",
-                        ":MEASurement1:DELay:SLOPe POSitive,NEGative", ":MEASurement1:ENABle ON"]
+    a.get_measure("AVG", "MATH1")
+    assert a.s.sent == [":MEASurement1:MAIN MEAN", ":MEASurement1:SOURce MA1",
+                        ":MEASurement1:TIMeout:AUTO ON", ":MEASurement1:ENABle ON", ":MEASurement1:RESult?",
+                        ":MEASurement2:MAIN DEL", ":MEASurement2:SOURce CH1,CH2",
+                        ":MEASurement2:DELay:SLOPe POSitive,NEGative",
+                        ":MEASurement2:TIMeout:AUTO ON", ":MEASurement2:ENABle ON",
+                        ":MEASurement1:RESult?"]
 
 
 def test_rs_reads_measurement_statistics():
@@ -215,7 +267,17 @@ def test_rs_reads_measurement_statistics():
                                         ":MEASurement1_RESult_PPEak?": "1.5", ":MEASurement1_RESult_STDDev?": "0.1"})
     a.enable_measure_stats(True)
     assert a.measure_stats("VPP", "CHAN3") == {"MEAN": 1.0, "MIN": 0.5, "MAX": 1.5, "STD": 0.1}
+    a.enable_measure("FREQ", "CHAN1")          # another measurement: its own place, place 1 kept
+    assert a.measure_stats("VPP", "CHAN3")["MAX"] == 1.5
     a.clear_measure_stats()
     assert a.s.sent[0] == ":MEASurement1:STATistics ON"
     assert a.s.sent[1:3] == [":MEASurement1:MAIN PEAK", ":MEASurement1:SOURce CH3"]
-    assert a.s.sent[-1] == ":MEASurement1:STATistics:RESet"
+    assert [c for c in a.s.sent if c.startswith(":MEASurement1:MAIN")] == [":MEASurement1:MAIN PEAK"]
+    assert a.s.sent[-2:] == [":MEASurement1:STATistics:RESet", ":MEASurement2:STATistics:RESet"]
+
+
+def test_rs_reads_a_finished_acquisition_and_forces_a_trigger_by_its_manual():
+    a = _adapter(RohdeSchwarzScope, **{":ACQuire_STATe?": "COMP"})
+    assert a.get_trigger_status() is True
+    a.force_trigger()
+    assert a.s.sent == [":ACQuire:STATe?", "*TRG"]

@@ -1,5 +1,5 @@
 # ruff: noqa: E701, E702
-"""Rigol oscilloscope adapters — moved VERBATIM from labscpi.oscilloscope_scpi.
+"""Rigol oscilloscope adapters.
 
 RigolScope is the brand's ONE general adapter (no MODEL_PATTERNS); it wins
 stage 1 of pick_adapter on the IDN vendor field. RigolMSO2k4k and RigolDS1000Z
@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from .base import BaseAdapter, BrandAdapter, MathOperator, NotSupportedError
+from .base import BaseAdapter, BrandAdapter, NotSupportedError
 
 class RigolScope(BrandAdapter):
     brand = "RIGOL"
@@ -19,7 +19,7 @@ class RigolScope(BrandAdapter):
 
 
     TOKEN_MAP = BaseAdapter.TOKEN_MAP | {
-        "math": BaseAdapter.TOKEN_MAP["math"] | {"SUBTRACT": "SUBT", "ABSOLUTE": "ABS"},
+        "math": BaseAdapter.TOKEN_MAP["math"] | {"SUBTRACT": "SUBT", "DIVIDE": "DIV", "ABSOLUTE": "ABS"},
         "measure": BaseAdapter.TOKEN_MAP["measure"] | {
             "VPP": "VPP", "VMAX":"VMAX", "VMIN":"VMIN", "TOP":"VTOP", "BASE":"VBASE",
             "AVG":"VAVG", "RMS":"VRMS",
@@ -46,14 +46,13 @@ class RigolScope(BrandAdapter):
     def get_trigger_status(self):
         stat = self.s.query(":TRIG:STAT?").strip().endswith("STOP")
         return stat
-        
-    def force_trigger(self) -> None: self.s.write(":TFORCe")
-    
+
     def set_time_position(self, sec: float) -> None:
         self.s.write(f":TIM:OFFS {sec}")
 
     # Trigger
     TRIG_LEVEL_CMD = ":TRIG:EDGE:LEVel"
+    TRIG_FORCE_CMD = ":TFORCe"
 
     # Math channels: the base MATH_TOKEN, ``MATH<n>`` (``:MATH<n>:SCALe``, measure source ``MATH<n>``).
 
@@ -109,67 +108,25 @@ class RigolScope(BrandAdapter):
 class RigolMSO2k4k(RigolScope):
     # DS/MSO2000(A) and DS/MSO4000(E), matched on the model field.
     MODEL_PATTERNS = (re.compile(r"^(DS|MSO)[24]\d{3}", re.I),)
-    # One math channel, named bare: measure source `MATH`
-    # (DS2000 Programming Guide PGA13100-1110, :MEASure:SOURce p.2-248).
+
+    # One math channel, named bare MATH as a measure source, set up in the :CALCulate subsystem:
+    # :CALCulate:MODE picks the operation or OFF, and each operation has its own :SA / :SB sources
+    # and :VSCale / :VOFFset (DS2000 Programming Guide, :CALCulate).
     SINGLE_MATH = True
-
-    # Its math channel is the :CALCulate subsystem (DS2000 PG p.2-70 on): :CALCulate:MODE picks the
-    # operation or OFF, and each operation has its own :SA / :SB sources and :VSCale / :VOFFset.
-    # Math 1 only; another number keeps the generic numbered form, and the instrument answers.
-    _CALC_MODE = {"ADD": "ADD", "SUBTRACT": "SUB", "MULTIPLY": "MULTiply", "DIVIDE": "DIVision"}
-
-    def _calc_mode(self) -> str:
-        # :CALCulate:MODE? returns ADD, SUB, MULT, DIV, FFT, LOG, ADV or OFF (p.2-71), each a valid header.
-        return self.s.query(":CALCulate:MODE?").strip()
-
-    def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
-        if int(math) != 1:
-            return super().set_math_operator(math, op)
-        key = op.value if hasattr(op, "value") else str(op).upper()
-        self._calc_op = self._CALC_MODE.get(key, key)
-        self.s.write(f":CALCulate:MODE {self._calc_op}")                     # :CALCulate:MODE <mod> p.2-71
-
-    def set_math_source(self, math: int, slot: int, src: str) -> None:
-        if int(math) != 1:
-            return super().set_math_source(math, slot, src)
-        ab = {1: "SA", 2: "SB"}[slot]                                         # :CALCulate:ADD:SA / :SB p.2-73
-        self.s.write(f":CALCulate:{self._calc_mode()}:{ab} {self.source_token(src)}")
-
-    def set_channel_scale(self, ch: int, v_per_div: float, *, math: bool = False) -> None:
-        if not (math and ch == 1):
-            return super().set_channel_scale(ch, v_per_div, math=math)
-        self.s.write(f":CALCulate:{self._calc_mode()}:VSCale {v_per_div}")   # :CALCulate:ADD:VSCale p.2-76
-
-    def get_channel_scale(self, ch: int, *, math: bool = False) -> float:
-        if not (math and ch == 1):
-            return super().get_channel_scale(ch, math=math)
-        return float(self.s.query(f":CALCulate:{self._calc_mode()}:VSCale?"))
-
-    def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
-        if not (math and ch == 1):
-            return super().set_channel_offset(ch, volts, math=math)
-        self.s.write(f":CALCulate:{self._calc_mode()}:VOFFset {volts}")      # :CALCulate:ADD:VOFFset p.2-77
-
-    def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
-        if not (math and ch == 1):
-            return super().get_channel_offset(ch, math=math)
-        return float(self.s.query(f":CALCulate:{self._calc_mode()}:VOFFset?"))
-
-    def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
-        if not (math and ch == 1):
-            return super().set_channel_enabled(ch, on, math=math)
-        # On: the operation this driver set, else the scope's own (OFF leaves it off: none defined).
-        mode = (getattr(self, "_calc_op", None) or self._calc_mode()) if on else "OFF"
-        self.s.write(f":CALCulate:MODE {mode}")                               # :CALCulate:MODE p.2-71
-
-    def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
-        if not (math and ch == 1):
-            return super().is_channel_enabled(ch, math=math)
-        return self._calc_mode().upper() != "OFF"
+    MATH_NS = ":CALCulate:{mode}"
+    MATH_MODE_QUERY = ":CALCulate:MODE?"
+    TOKEN_MAP = RigolScope.TOKEN_MAP | {
+        "math": RigolScope.TOKEN_MAP["math"] | {"SUBTRACT": "SUB", "MULTIPLY": "MULTiply", "DIVIDE": "DIVision"},
+        "math_cmd": RigolScope.TOKEN_MAP["math_cmd"] | {
+            "SCALE": "{ns}:VSCale", "OFFSET": "{ns}:VOFFset", "SOURCE": "{ns}:S{ab}",
+            "SHOW": ":CALCulate:MODE {mode}", "HIDE": ":CALCulate:MODE OFF", "SHOWN": ":CALCulate:MODE?",
+            "OPERATOR": ":CALCulate:MODE",
+        },
+    }
 
 
 class RigolDS1000Z(RigolScope):
-    # DS/MSO1000Z (and -E): one math channel, named bare: :MATH:DISPlay, :MATH:SCALe, :MATH:OFFSet,
-    # measure source MATH (DS1000Z-E Programming Guide, p.2-80, p.2-82, p.2-103).
+    # DS/MSO1000Z (and -E): one math channel, named bare MATH, also as a measure source
+    # (DS1000Z-E Programming Guide, :MATH).
     MODEL_PATTERNS = (re.compile(r"^(DS|MSO)1\d{3}Z", re.I),)
     SINGLE_MATH = True
