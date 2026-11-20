@@ -7,9 +7,9 @@ from __future__ import annotations
 import pytest
 
 from labscpi import Oscilloscope
-from labscpi.oscilloscope.base import BaseAdapter
-from labscpi.oscilloscope.keysight import KeysightScope
-from labscpi.oscilloscope.rigol import RigolMSO2k4k, RigolScope
+from labscpi.oscilloscope.base import _ADAPTERS, BaseAdapter
+from labscpi.oscilloscope.keysight import KeysightScope, KeysightSingleMath
+from labscpi.oscilloscope.rigol import RigolDS1000Z, RigolMSO2k4k, RigolScope
 from labscpi.oscilloscope.rohde_schwarz import RohdeSchwarzScope
 
 
@@ -22,36 +22,47 @@ class _Session:
 
     def query(self, cmd):
         self.sent.append(cmd)
-        return "0.5"
+        return "1"
 
 
-# Each model's math-channel header (analog is CHAN<n> on every model), from its programming manual.
-MATH = {BaseAdapter: "MATH", RigolScope: "MATH", RigolMSO2k4k: "MATH",
-        KeysightScope: "FUNCtion", RohdeSchwarzScope: "CALCulate:MATH"}
-# A model's math channel n as a measure source, where it differs from its header.
-SOURCE = {RohdeSchwarzScope: "MA"}
+# Each model's math-channel header, from its programming manual (analog is CHAN<n> everywhere).
+MATH = {BaseAdapter: "MATH", RigolScope: "MATH", RigolMSO2k4k: "MATH", RigolDS1000Z: "MATH",
+        KeysightScope: "FUNCtion", KeysightSingleMath: "FUNCtion", RohdeSchwarzScope: "CALCulate:MATH"}
+# The models with one math channel, which their manual names bare (MATH, not MATH1).
+SINGLE = {RigolMSO2k4k, RigolDS1000Z, KeysightSingleMath}
+# Where a model names a source otherwise than its header: (analog word, math word).
+SOURCE = {RohdeSchwarzScope: ("CH", "MA")}
 
 
 def _math(cls, n):
-    """Math channel *n* on *cls*: a one-math model names math 1 bare (`MATH`), every other number numbered."""
-    return MATH[cls] if n == 1 and cls is RigolMSO2k4k else f"{MATH[cls]}{n}"
+    """Math channel *n*'s header on *cls*: math 1 bare on a one-math model, every other number numbered."""
+    return MATH[cls] if n == 1 and cls in SINGLE else f"{MATH[cls]}{n}"
+
+
+def _src(cls, word, n):
+    """Source CHAN<n> (*word* "CHAN") or MATH<n> (*word* "MATH") as *cls* sends it."""
+    if cls in SOURCE:
+        return f"{SOURCE[cls][word == 'MATH']}{n}"
+    return _math(cls, n) if word == "MATH" else f"CHAN{n}"
 
 
 def _adapter(cls):
-    # Built without __init__: its token-map check refuses the Keysight and R&S maps, whose
-    # eight edge-locked delay/phase kinds share one token by design (a separate matter).
-    a = cls.__new__(cls)
-    a.s, a.idn = _Session(), "IDN"
-    return a
+    return cls(_Session(), "IDN")
+
+
+def test_every_registered_adapter_is_built_by_its_constructor():
+    assert set(_ADAPTERS) >= set(MATH) - {BaseAdapter}
+    for cls in [BaseAdapter, *_ADAPTERS]:
+        assert isinstance(cls(_Session(), "IDN"), cls)
 
 
 @pytest.mark.parametrize("cls", list(MATH))
 def test_a_math_channel_gets_its_models_token_and_an_analog_one_chan(cls):
     a = _adapter(cls)
     a.set_channel_scale(2, 0.5, math=True)
-    a.set_channel_offset(2, -1.0, math=True)
+    a.set_channel_offset(1, -1.0, math=True)
     a.set_channel_scale(8, 0.2)
-    assert a.s.sent == [f":{_math(cls, 2)}:SCAL 0.5", f":{_math(cls, 2)}:OFFS -1.0", ":CHAN8:SCAL 0.2"]
+    assert a.s.sent == [f":{_math(cls, 2)}:SCAL 0.5", f":{_math(cls, 1)}:OFFS -1.0", ":CHAN8:SCAL 0.2"]
 
 
 @pytest.mark.parametrize("cls", list(MATH))
@@ -59,16 +70,17 @@ def test_a_math_channel_is_shown_or_hidden_by_its_models_token(cls):
     a = _adapter(cls)
     a.set_channel_enabled(1, False, math=True)
     a.set_channel_enabled(3, True, math=True)
-    assert a.s.sent == [f":{_math(cls, 1)}:DISP OFF", f":{_math(cls, 3)}:DISP ON"]
+    word = "STAT" if cls is RohdeSchwarzScope else "DISP"     # R&S: :STATe (CALCulate:MATH<m>:STATe)
+    assert a.s.sent == [f":{_math(cls, 1)}:{word} OFF", f":{_math(cls, 3)}:{word} ON"]
 
 
 @pytest.mark.parametrize("cls", list(MATH))
 def test_a_source_reaches_the_instrument_in_the_models_spelling(cls):
     a = _adapter(cls)
-    assert a._source("CHAN12") == "CHAN12"
-    assert a._source("MATH2") == f"{SOURCE.get(cls, MATH[cls])}2"
-    assert a._source("MATH1") == (f"{SOURCE[cls]}1" if cls in SOURCE else _math(cls, 1))
-    assert a._source("EXT") == "EXT"
+    assert a.source_token("CHAN12") == _src(cls, "CHAN", 12)
+    assert a.source_token("MATH2") == _src(cls, "MATH", 2)
+    assert a.source_token("MATH1") == _src(cls, "MATH", 1)
+    assert a.source_token("EXT") == "EXT"
 
 
 @pytest.mark.parametrize("cls", list(MATH))
@@ -76,8 +88,8 @@ def test_a_math_definition_names_its_slot_and_its_operands_in_the_models_spellin
     a = _adapter(cls)
     a.set_math_source(2, 1, "CHAN5")
     a.set_math_source(2, 2, "MATH1")
-    operand = f"{SOURCE[cls]}1" if cls in SOURCE else _math(cls, 1)
-    assert a.s.sent == [f":{_math(cls, 2)}:SOUR1 CHAN5", f":{_math(cls, 2)}:SOUR2 {operand}"]
+    assert a.s.sent == [f":{_math(cls, 2)}:SOUR1 {_src(cls, 'CHAN', 5)}",
+                        f":{_math(cls, 2)}:SOUR2 {_src(cls, 'MATH', 1)}"]
 
 
 def test_a_trigger_on_a_math_channel_uses_the_models_token():

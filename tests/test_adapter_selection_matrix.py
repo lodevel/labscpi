@@ -45,6 +45,8 @@ from labscpi.oscilloscope_scpi import (
     RohdeSchwarzScope,
     pick_adapter,
 )
+from labscpi.oscilloscope.keysight import KeysightSingleMath
+from labscpi.oscilloscope.rigol import RigolDS1000Z
 
 # IDN strings built from each adapter's brand / vendor_aliases (realistic
 # vendor,model,serial,firmware shapes as the instruments actually report).
@@ -64,9 +66,20 @@ IDN_JUNK = "garbage-no-commas"
         # path now runs the package's two-stage selector, so the DS1054Z
         # correctly gets the general RigolScope (see SWITCH NOTE in the
         # module docstring; old recording: RigolMSO2k4k).
-        pytest.param(IDN_RIGOL_DS1054Z, RigolScope, id="rigol-ds1054z-FIXED"),
+        # Since the model adapter for the one-math DS/MSO1000Z it gets RigolDS1000Z.
+        pytest.param(IDN_RIGOL_DS1054Z, RigolDS1000Z, id="rigol-ds1054z"),
+        pytest.param("RIGOL TECHNOLOGIES,MSO1104Z,DS1ZD000000001,00.04.04", RigolDS1000Z, id="rigol-mso1104z"),
+        pytest.param("RIGOL TECHNOLOGIES,DS1202Z-E,DS1ZE000000001,00.06.02", RigolDS1000Z, id="rigol-ds1202z-e"),
         # Legitimate model hit: ,MSO22xx matches RigolMSO2k4k's pattern.
         pytest.param(IDN_RIGOL_MSO2202, RigolMSO2k4k, id="rigol-mso2202"),
+        pytest.param("RIGOL TECHNOLOGIES,DS2202A,DS2D000000002,00.03.06", RigolMSO2k4k, id="rigol-ds2202a"),
+        pytest.param("RIGOL TECHNOLOGIES,DS4054,DS4A000000001,00.02.03", RigolMSO2k4k, id="rigol-ds4054"),
+        pytest.param("RIGOL TECHNOLOGIES,MSO5104,MS5A000000001,00.01.03", RigolScope, id="rigol-mso5104"),
+        pytest.param("RIGOL TECHNOLOGIES,DHO4204,DHO4A000000001,00.01.02", RigolScope, id="rigol-dho4204"),
+        pytest.param("KEYSIGHT TECHNOLOGIES,DSO-X 2024A,MY00000001,02.50", KeysightSingleMath, id="keysight-dsox2024a"),
+        pytest.param("AGILENT TECHNOLOGIES,MSO-X 3054A,MY00000002,02.39", KeysightSingleMath, id="keysight-msox3054a"),
+        pytest.param("KEYSIGHT TECHNOLOGIES,DSO-X 3034T,MY00000003,07.20", KeysightScope, id="keysight-dsox3034t"),
+        pytest.param("KEYSIGHT TECHNOLOGIES,DSO-X 4154A,MY00000004,07.20", KeysightScope, id="keysight-dsox4154a"),
         pytest.param(IDN_KEYSIGHT, KeysightScope, id="keysight-dsox1204g"),
         pytest.param(IDN_RS, RohdeSchwarzScope, id="rs-rtb2004"),
         pytest.param(IDN_UNKNOWN, BaseAdapter, id="unknown-vendor-tek"),

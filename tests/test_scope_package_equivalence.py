@@ -37,7 +37,8 @@ import labscpi.oscilloscope_scpi as old
 from labscpi.oscilloscope import BaseAdapter, Oscilloscope, pick_adapter
 from labscpi.oscilloscope.base import _ADAPTERS, BrandAdapter
 from labscpi.oscilloscope.keysight import KeysightScope
-from labscpi.oscilloscope.rigol import RigolMSO2k4k, RigolScope
+from labscpi.oscilloscope.keysight import KeysightSingleMath
+from labscpi.oscilloscope.rigol import RigolDS1000Z, RigolMSO2k4k, RigolScope
 from labscpi.oscilloscope.rohde_schwarz import RohdeSchwarzScope
 
 # Same IDNs as the Step-1 recording (tests/test_adapter_selection_matrix.py).
@@ -49,7 +50,7 @@ IDN_UNKNOWN = "TEKTRONIX,MSO46,C019966,CF:91.1CT FV:1.44.3.433"
 IDN_EMPTY = ""
 IDN_JUNK = "garbage-no-commas"
 
-SHIPPED_ADAPTERS = {RigolScope, RigolMSO2k4k, KeysightScope, RohdeSchwarzScope}
+SHIPPED_ADAPTERS = {RigolScope, RigolMSO2k4k, RigolDS1000Z, KeysightScope, KeysightSingleMath, RohdeSchwarzScope}
 
 
 @pytest.fixture
@@ -75,7 +76,7 @@ def registry():
         # class's inherited select() — see test_adapter_selection_matrix.py).
         # CORRECT: a DS-series model matches no MODEL_PATTERNS, so the
         # general brand adapter RigolScope must be selected.
-        pytest.param(IDN_RIGOL_DS1054Z, RigolScope, id="rigol-ds1054z-FIXED"),
+        pytest.param(IDN_RIGOL_DS1054Z, RigolDS1000Z, id="rigol-ds1054z"),
         # Identical to the old recording from here on:
         pytest.param(IDN_RIGOL_MSO2202, RigolMSO2k4k, id="rigol-mso2202"),
         pytest.param(IDN_KEYSIGHT, KeysightScope, id="keysight-dsox1204g"),
@@ -113,9 +114,9 @@ def test_nested_series_model_leaf_wins(registry) -> None:
     assert pick_adapter("RIGOL TECHNOLOGIES,MSO5040,MS5A000000001,00.01") is model
     # Only the series pattern hits an MSO5104 -> the series adapter wins.
     assert pick_adapter("RIGOL TECHNOLOGIES,MSO5104,MS5A000000002,00.01") is series
-    # A DS1054Z hits neither -> plain general brand adapter. Series and
-    # model coexist with the brand default without disturbing it.
-    assert pick_adapter(IDN_RIGOL_DS1054Z) is RigolScope
+    # A DS1054Z hits neither -> its own model adapter. Series and
+    # model coexist with the other model adapters without disturbing them.
+    assert pick_adapter(IDN_RIGOL_DS1054Z) is RigolDS1000Z
     # And the unrelated shipped model adapter is untouched too.
     assert pick_adapter(IDN_RIGOL_MSO2202) is RigolMSO2k4k
 
@@ -132,7 +133,7 @@ def test_cross_brand_model_pattern_never_crosses_brands(registry) -> None:
         MODEL_PATTERNS = (re.compile(r"^MSO?[24]\d{2}", re.I),)
 
     assert pick_adapter(IDN_RIGOL_MSO2202) is RigolMSO2k4k
-    assert pick_adapter(IDN_RIGOL_DS1054Z) is RigolScope
+    assert pick_adapter(IDN_RIGOL_DS1054Z) is RigolDS1000Z
     # And on its own brand it works as a normal model adapter (model field
     # "MSO2012A" hits the clash pattern):
     assert (
@@ -193,11 +194,11 @@ def test_drop_in_adapter_is_immediately_selectable(registry) -> None:
 
 def test_registry_fixture_restores() -> None:
     """Hygiene pin: after any fixture-guarded test above, the registry holds
-    EXACTLY the four shipped adapter classes — synthetic test adapters must
-    not leak. Also pins the owner order: the SHIPPED package contains
-    exactly the existing four classes and nothing else."""
+    EXACTLY the shipped adapter classes — synthetic test adapters must not
+    leak. The two one-math model adapters (RigolDS1000Z, KeysightSingleMath)
+    joined the original four."""
     assert set(_ADAPTERS) == SHIPPED_ADAPTERS
-    assert len(_ADAPTERS) == 4
+    assert len(_ADAPTERS) == 6
 
 
 # ---------------------------------------------------------------------------
@@ -209,7 +210,7 @@ def test_every_vendor_module_auto_imported() -> None:
     # flat module); "facade" holds the Oscilloscope facade (moved out of
     # the package __init__). Neither defines a BrandAdapter subclass, so
     # auto-importing them registers nothing
-    # (test_registry_fixture_restores still pins 4).
+    # (test_registry_fixture_restores pins the shipped set).
     assert present == {"base", "facade", "keysight", "rigol", "rohde_schwarz", "mocks"}
     for name in present:
         assert f"labscpi.oscilloscope.{name}" in sys.modules, (

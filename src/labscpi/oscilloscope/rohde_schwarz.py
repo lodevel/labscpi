@@ -30,13 +30,20 @@ class RohdeSchwarzScope(BrandAdapter):
     }
 
     # Math channel n is CALCulate:MATH<n> (RTB2000/RTM3000/RTA4000 manuals, CALCulate:MATH<m>:SCALe /
-    # :STATe; there is no :OFFSet, the vertical position is :POSition in divisions) and MA<n> as a
-    # measure source (MEASurement<m>:SOURce).
+    # :STATe; there is no :OFFSet, the vertical position is :POSition in divisions). As a source
+    # (MEASurement<m>:SOURce) a channel is CH<n> and a math channel MA<n>.
     MATH_TOKEN = "CALCulate:MATH"
 
-    def _source(self, src: str) -> str:
-        m = re.fullmatch(r"MATH([1-9][0-9]*)", src)
-        return f"MA{m.group(1)}" if m else super()._source(src)
+    def source_token(self, src: str) -> str:
+        m = re.fullmatch(r"(CHAN|MATH)([1-9][0-9]*)", src)
+        return f"{'CH' if m.group(1) == 'CHAN' else 'MA'}{m.group(2)}" if m else src
+
+    # A channel or math channel is shown with :STATe (CHANnel<m>:STATe, CALCulate:MATH<m>:STATe).
+    def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
+        self.s.write(f":{self._chan(ch, math)}:STAT {self._bstr(on)}")
+
+    def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
+        return self._parse_bool(self.s.query(f":{self._chan(ch, math)}:STAT?"))
 
     def screenshot_png(self) -> bytes:
         self.s.write(":HCOP:DEV:LANG PNG")

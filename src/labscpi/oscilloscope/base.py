@@ -359,8 +359,10 @@ class BaseAdapter:
         self.s = s
         self.idn = idn
         self.REV_TOKEN_MAP = {fam:{v:k for k,v in m.items()} for fam,m in self.TOKEN_MAP.items()}
+        # A reversed family must not map two values to one token. `measure` is never reversed, and
+        # some brands put the eight edge-locked delay/phase kinds on one token on purpose.
         for fam,m in self.TOKEN_MAP.items():
-            if len(set(m.values())) != len(m): raise ValueError(f"{fam} tokens must be unique")
+            if fam != "measure" and len(set(m.values())) != len(m): raise ValueError(f"{fam} tokens must be unique")
 
 
     @staticmethod
@@ -436,7 +438,7 @@ class BaseAdapter:
             return f"CHAN{ch}"
         return self.MATH_TOKEN if ch == 1 and self.SINGLE_MATH else f"{self.MATH_TOKEN}{ch}"
 
-    def _source(self, src: str) -> str:
+    def source_token(self, src: str) -> str:
         """A source as a procedure names it (``CHAN<n>``, ``MATH<n>``) -> this model's token; anything else as given."""
         m = re.fullmatch(r"(CHAN|MATH)([1-9][0-9]*)", src)
         return self._chan(int(m.group(2)), m.group(1) == "MATH") if m else src
@@ -488,7 +490,7 @@ class BaseAdapter:
     def set_trigger(self, *, edge_src: str, level: float | None = None, slope: TriggerSlope | str | None = None) -> None:
         """Edge trigger on ``edge_src``. A ``level`` / ``slope`` left None is not written: the scope keeps its own."""
         self.s.write(":TRIG:MODE EDGE")
-        self.s.write(f":TRIG:EDGE:SOUR {self._source(edge_src)}")
+        self.s.write(f":TRIG:EDGE:SOUR {self.source_token(edge_src)}")
         if level is not None:
             self.s.write(f"{self.TRIG_LEVEL_CMD} {level}")
         if slope is not None:
@@ -527,36 +529,18 @@ class BaseAdapter:
 
     # Math
     def _math_ns(self, math: int | str) -> str:
-        m = int(math)
-        if m < 1: raise ValueError("math must be >= 1")
-        return f":{self._chan(m, math=True)}"
+        return f":{self._chan(int(math), math=True)}"
 
     def set_math_source(self, math: int, slot: int, src: str) -> None:
         if slot not in (1, 2): raise ValueError("slot must be 1 or 2")
         ns = self._math_ns(math)
-        self.s.write(f"{ns}:SOUR{slot} {self._source(src)}")
+        self.s.write(f"{ns}:SOUR{slot} {self.source_token(src)}")
 
     def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
         ns = self._math_ns(math)
         self.s.write(f"{ns}:OPER {self._tok('math', op)}")
 
-    def set_math_enabled(self, math: int, on: bool) -> None:
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:DISP {'ON' if on else 'OFF'}")
-
-    def enable_math(self, math: int, on: bool, op: MathOperator | str = MathOperator.ADD) -> None:
-        # sets operator and display only
-        self.set_math_operator(math, op)
-        self.set_math_enabled(math, on)
-
-
-    def set_math_scale(self, math: int, v_per_div: float) -> None:
-        ns = self._math_ns(math)  # reuses your helper
-        self.s.write(f"{ns}:SCAL {v_per_div}")
-
-    def set_math_offset(self, math: int, volts: float) -> None:
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:OFFS {volts}")
+    # A math channel's display (scale, offset, on/off) is set by the channel functions with math=True.
 
 
 

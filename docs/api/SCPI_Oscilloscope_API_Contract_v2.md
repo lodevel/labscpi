@@ -652,7 +652,7 @@ The wrapper-vs-underlying distinction (§2.2) is internal: the wrapper names are
 
 ### 10.4 What about the wider class API?
 
-Methods like `set_channel_scale`, `set_time_scale`, `set_trigger`, `set_channel_coupling`, `enable_math`, `autoscale_channel`, `clear_io` exist on the class but are NOT codegen-targeted in v2.0.0. They remain available to handwritten test code; only the four ops in §2 are codegen-bound and participate in the JSON ⇄ code bijection.
+Methods like `set_channel_scale`, `set_time_scale`, `set_trigger`, `set_channel_coupling`, `set_math_operator`, `autoscale_channel`, `clear_io` exist on the class but are NOT codegen-targeted in v2.0.0. They remain available to handwritten test code; only the four ops in §2 are codegen-bound and participate in the JSON ⇄ code bijection.
 
 ---
 

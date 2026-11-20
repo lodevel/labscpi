@@ -2,9 +2,9 @@
 """Rigol oscilloscope adapters — moved VERBATIM from labscpi.oscilloscope_scpi.
 
 RigolScope is the brand's ONE general adapter (no MODEL_PATTERNS); it wins
-stage 1 of pick_adapter on the IDN vendor field. RigolMSO2k4k is a model
-adapter: it subclasses RigolScope and competes only in stage 2, its anchored
-MODEL_PATTERNS tested against the IDN model field.
+stage 1 of pick_adapter on the IDN vendor field. RigolMSO2k4k and RigolDS1000Z
+are model adapters: they subclass RigolScope and compete only in stage 2, their
+anchored MODEL_PATTERNS tested against the IDN model field.
 """
 from __future__ import annotations
 
@@ -120,8 +120,16 @@ class RigolMSO2k4k(RigolScope):
     # the vendor-alias fallback, so removing both defects together changes
     # exactly the pinned quirk cases and nothing else.
     # (No decorator: subclassing BrandAdapter IS registration — base.py.)
-    MODEL_PATTERNS = (re.compile(r"^MSO?[24]\d{2}", re.I),)
-    # One math channel, named bare: measure source `MATH` (DS2000 Programming Guide, :MEASure:SOURce).
+    MODEL_PATTERNS = (re.compile(r"^(DS|MSO)[24]\d{3}", re.I),)
+    # DS/MSO2000(A) and DS/MSO4000. One math channel, named bare: measure source `MATH`
+    # (DS2000 Programming Guide, :MEASure:SOURce p.2-248).
     # Its math display is set under :CALCulate:<operation>:VSCale/VOFFset, which the channel
     # functions do not spell: the instrument refuses `:MATH:SCAL` there.
+    SINGLE_MATH = True
+
+
+class RigolDS1000Z(RigolScope):
+    # DS/MSO1000Z (and -E): one math channel, named bare: :MATH:DISPlay, :MATH:SCALe, :MATH:OFFSet,
+    # measure source MATH (DS1000Z-E Programming Guide, p.2-80, p.2-82, p.2-103).
+    MODEL_PATTERNS = (re.compile(r"^(DS|MSO)1\d{3}Z", re.I),)
     SINGLE_MATH = True

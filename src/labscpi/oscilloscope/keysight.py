@@ -2,9 +2,11 @@
 """Keysight oscilloscope adapter — moved VERBATIM from
 labscpi.oscilloscope_scpi. KeysightScope is the brand's ONE general adapter
 (no MODEL_PATTERNS): it wins stage 1 of pick_adapter on the IDN vendor
-field; there are no Keysight model adapters yet.
+field. KeysightSingleMath is a model adapter (the one-math 2000 X / 3000 X).
 """
 from __future__ import annotations
+
+import re
 
 from .base import BaseAdapter, BrandAdapter, MathOperator, Measure, NotSupportedError
 
@@ -81,30 +83,19 @@ class KeysightScope(BrandAdapter):
     def get_trigger_status(self) -> bool:
         return self.s.query(":TER?").strip().endswith("1")
 
-    # Math channels are FUNCtion<n> (``:FUNCtion<n>:SCALe``, measure source ``FUNCtion<n>``).
+    # Math channels are FUNCtion<n> (``:FUNCtion<n>:SCALe``, measure source ``FUNCtion<n>``): the
+    # 4-math 3000T/4000X/6000X (3000T PG v04.00 p.368, :FUNCtion<m>:SCALe p.396), where a bare
+    # :FUNCtion means FUNCtion2 (obsolete table p.1176).
     MATH_TOKEN = "FUNCtion"
-
-    def set_math_source(self, math: int, slot: int, src: str) -> None:
-        if slot not in (1, 2): raise ValueError("slot must be 1 or 2")
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:SOUR{slot} {self._source(src)}")
 
     def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
         ns = self._math_ns(math)
         self.s.write(f"{ns}:OPERation {self._tok('math', op)}")
 
-    def set_math_enabled(self, math: int, on: bool) -> None:
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:DISPlay {'ON' if on else 'OFF'}")
 
-    def enable_math(self, math: int, on: bool, op: MathOperator | str = MathOperator.ADD) -> None:
-        self.set_math_operator(math, op)
-        self.set_math_enabled(math, on)
 
-    def set_math_scale(self, math: int, v_per_div: float) -> None:
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:SCALe {v_per_div}")
-
-    def set_math_offset(self, math: int, volts: float) -> None:
-        ns = self._math_ns(math)
-        self.s.write(f"{ns}:OFFSet {volts}")
+class KeysightSingleMath(KeysightScope):
+    # InfiniiVision 2000 X / 3000 X (A models): one math function, named bare (:FUNCtion:SCALe,
+    # measure source FUNCtion; 2000 X PG v02.30 p.278, :MEASure:SOURce p.361).
+    MODEL_PATTERNS = (re.compile(r"^(DSO|MSO)-?X ?[23]\d{3}A$", re.I),)
+    SINGLE_MATH = True

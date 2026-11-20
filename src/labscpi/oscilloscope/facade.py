@@ -250,22 +250,6 @@ class Oscilloscope:
     def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
         self._adapter.set_math_operator(math, op)  # type: ignore
 
-    @require_connected
-    def set_math_enabled(self, math: int, on: bool) -> None:
-        self._adapter.set_math_enabled(math, on)  # type: ignore
-
-    @require_connected
-    def enable_math(self, math: int, on: bool, op: MathOperator | str = MathOperator.ADD) -> None:
-        self._adapter.enable_math(math, on, op)  # type: ignore
-
-
-    @require_connected
-    def set_math_scale(self, math: int, v_per_div: float) -> None:
-        self._adapter.set_math_scale(math, v_per_div)  # type: ignore
-
-    @require_connected
-    def set_math_offset(self, math: int, volts: float) -> None:
-        self._adapter.set_math_offset(math, volts)  # type: ignore
 
     @require_connected
     def get_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> float:
@@ -277,7 +261,7 @@ class Oscilloscope:
 
     def _sources(self, src: str, src2: str | None) -> tuple[str, str | None]:
         """The model's tokens for a measure's sources (CHAN<n> / MATH<n>)."""
-        return self._adapter._source(src), None if src2 is None else self._adapter._source(src2)
+        return self._adapter.source_token(src), None if src2 is None else self._adapter.source_token(src2)
 
     @require_connected
     def clear_measures(self) -> None:
@@ -293,7 +277,7 @@ class Oscilloscope:
 
     @require_connected
     def measure_stats(self, kind: Measure | str, src: str = "CHAN1") -> dict:
-        return self._adapter.measure_stats(kind, self._adapter._source(src))
+        return self._adapter.measure_stats(kind, self._adapter.source_token(src))
 
     @require_connected
     def screenshot_png(self) -> bytes:
@@ -853,8 +837,8 @@ class Oscilloscope:
         math = 1
         _call("set_math_source_m1_s1", self.set_math_source, math, 1, src)
         _call("set_math_source_m1_s2", self.set_math_source, math, 2, "CHAN2")
-        _call("set_math_scale_m1", self.set_math_scale, math, 0.5)
-        _call("set_math_offset_m1", self.set_math_offset, math, 0.5)
+        _call("set_math_scale_m1", self.set_channel_scale, math, 0.5, math=True)
+        _call("set_math_offset_m1", self.set_channel_offset, math, 0.5, math=True)
 
         # --- Math operators: iterate ALL tokens with enable/disable ---
         out["math_ops"] = {}
@@ -866,8 +850,8 @@ class Oscilloscope:
             on_name  = f"math_enable_{t.lower()}"
             off_name = f"math_disable_{t.lower()}"
             _call(on_name,  self.set_math_operator, math, t)
-            _call(on_name,  self.set_math_enabled,  math, True)
-            _call(off_name, self.set_math_enabled,  math, False)
+            _call(on_name,  self.set_channel_enabled, math, True, math=True)
+            _call(off_name, self.set_channel_enabled, math, False, math=True)
             out["math_ops"][t] = bool(out["calls"].get(on_name, {}).get("ok"))
 
 
