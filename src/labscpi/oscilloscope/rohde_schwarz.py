@@ -44,10 +44,8 @@ class RohdeSchwarzScope(BrandAdapter):
     CHANNEL_CMD = BaseAdapter.CHANNEL_CMD | {
         "SHOW": ":{chan}:STATe ON", "HIDE": ":{chan}:STATe OFF", "SHOWN": ":{chan}:STATe?",
     }
-    MATH_CMD = BaseAdapter.MATH_CMD | {
-        "OFFSET": ":{chan}:POSition",
-        "SHOW": ":{chan}:STATe ON", "HIDE": ":{chan}:STATe OFF", "SHOWN": ":{chan}:STATe?",
-        "DEFINE": ':{chan}:EXPRession:DEFine "{op}({a},{b})"',
+    MATH_CMD = BaseAdapter.MATH_CMD | CHANNEL_CMD | {
+        "OFFSET": ":{chan}:POSition", "DEFINE": ':{chan}:EXPRession:DEFine "{op}({a},{b})"',
     }
     MATH_TOKEN = "CALCulate:MATH"
 
@@ -82,34 +80,38 @@ class RohdeSchwarzScope(BrandAdapter):
             return
         super().set_trigger_sweep(mode)
 
-    # Measurements: one measurement place (MEASurement<m>, 1..8, taken in turn) per measurement,
-    # set up once and kept until a reset; its results wait for a valid acquisition (TIMeout:AUTO).
+    # Measurements: one measurement place (MEASurement<m>, 1..8, taken in turn) per measurement;
+    # enabling a measurement sets its place up (again: the front panel may have changed it), a read
+    # reuses it until a reset. Its results wait for a valid acquisition (TIMeout:AUTO).
     MEAS_PLACE = ":MEASurement{n}"
     MEAS_PLACES = 8
 
-    def _meas_place(self, kind: Measure | str, src: str, src2: str | None) -> str:
-        key = (self._key(kind), self.source_token(src), src2 and self.source_token(src2))
-        if key not in self._meas_places:
+    def _meas_place(self, kind: Measure | str, src: str, src2: str | None, *, set_up: bool = False) -> str:
+        kind_key, src, src2 = self._key(kind), self.source_token(src), src2 and self.source_token(src2)
+        key = (kind_key, src, src2)
+        if key in self._meas_places and not set_up:
+            return self._meas_places[key]
+        place = self._meas_places.pop(key, None)
+        if place is None:
             place = self.MEAS_PLACE.format(n=self._meas_count % self.MEAS_PLACES + 1)
             self._meas_count += 1
-            self.s.write(f"{place}:MAIN {self._meas_token(kind)}")
-            self.s.write(f"{place}:SOURce {key[1]}" + (f",{key[2]}" if key[2] else ""))
-            if key[0].endswith("_DELAY"):
-                self.s.write(f"{place}:DELay:SLOPe {self._tok('delay_edge', key[0][0])},"
-                             f"{self._tok('delay_edge', key[0][1])}")
-            self.s.write(f"{place}:TIMeout:AUTO ON")
-            self.s.write(f"{place}:ENABle ON")
-            # kept only once every write went through; the place now holds this measurement alone
             self._meas_places = {k: p for k, p in self._meas_places.items() if p != place}
-            self._meas_places[key] = place
-        return self._meas_places[key]
+        self.s.write(f"{place}:MAIN {self._meas_token(kind)}")
+        self.s.write(f"{place}:SOURce {src}" + (f",{src2}" if src2 else ""))
+        if kind_key.endswith("_DELAY"):
+            edges = (self._tok('delay_edge', kind_key[0]), self._tok('delay_edge', kind_key[1]))
+            self.s.write(f"{place}:DELay:SLOPe {edges[0]},{edges[1]}")
+        self.s.write(f"{place}:TIMeout:AUTO ON")
+        self.s.write(f"{place}:ENABle ON")
+        self._meas_places[key] = place              # kept only once every write went through
+        return place
 
     def reset(self, opc_timeout_ms: int = 5000) -> None:
+        self._meas_places.clear()                   # the reset turns every measurement place off
         super().reset(opc_timeout_ms)
-        self._meas_places.clear()               # the reset turns every measurement place off
 
     def enable_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None):
-        self._meas_place(kind, src, src2)
+        self._meas_place(kind, src, src2, set_up=True)
 
     def get_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> float:
         return self._parse_float(self.s.query(f"{self._meas_place(kind, src, src2)}:RESult?"))

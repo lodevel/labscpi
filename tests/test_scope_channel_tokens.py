@@ -4,6 +4,7 @@ both kinds where it builds the channel token. A source named as the procedure na
 through: only the instrument can say it has no such channel."""
 from __future__ import annotations
 
+import inspect
 import math
 from contextlib import nullcontext
 
@@ -98,7 +99,8 @@ def test_a_math_channel_gets_its_models_token_and_an_analog_one_chan(cls):
 def test_a_math_channels_offset_gets_its_models_token(cls):
     a = _adapter(cls)
     a.set_channel_offset(1, -1.0, math=True)
-    assert a.s.sent == [f":{_math(cls, 1)}:OFFS -1.0"]
+    sent = "1.0" if issubclass(cls, RigolScope) else "-1.0"   # a Rigol's own offset shifts the signal
+    assert a.s.sent == [f":{_math(cls, 1)}:OFFS {sent}"]
 
 
 @pytest.mark.parametrize("cls", PLAIN)
@@ -154,7 +156,7 @@ def test_rigol_2k4k_scales_and_offsets_its_math_under_the_scopes_operation_read_
     a.set_channel_scale(1, 0.5, math=True)
     a.set_channel_offset(1, -1.0, math=True)
     assert a.get_channel_scale(1, math=True) == 2.0
-    assert a.s.sent == [":CALCulate:MODE?", ":CALCulate:MULT:VSCale 0.5", ":CALCulate:MULT:VOFFset -1.0",
+    assert a.s.sent == [":CALCulate:MODE?", ":CALCulate:MULT:VSCale 0.5", ":CALCulate:MULT:VOFFset 1.0",
                         ":CALCulate:MULT:VSCale?"]
 
 
@@ -313,6 +315,32 @@ def test_rs_does_not_keep_a_place_whose_set_up_failed():
     assert [c for c in a.s.sent if ":SOURce" in c] == [":MEASurement2:SOURce CH2"]
 
 
+def test_rs_forgets_a_reused_places_old_measurement_before_setting_it_up():
+    class _FailingNinth(_Session):
+        def write(self, cmd):
+            if cmd == ":MEASurement1:SOURce CH9":
+                raise OSError("write failed")
+            super().write(cmd)
+    a = RohdeSchwarzScope(_FailingNinth(), "IDN")
+    a.enable_measure("VPP", "CHAN1")                          # place 1
+    for n in range(2, 9):
+        a.enable_measure("AVG", f"CHAN{n}")                   # places 2..8
+    with pytest.raises(OSError):
+        a.enable_measure("AVG", "CHAN9")                      # place 1 again: its set-up fails
+    a.s.sent.clear()
+    a.get_measure("VPP", "CHAN1")                             # VPP no longer claims place 1
+    assert ":MEASurement2:MAIN PEAK" in a.s.sent and a.s.sent[-1] == ":MEASurement2:RESult?"
+
+
+def test_rs_enabling_a_measurement_sets_its_place_up_again_and_a_read_reuses_it():
+    a = _adapter(RohdeSchwarzScope)
+    a.enable_measure("FREQ", "CHAN1")
+    a.enable_measure("FREQ", "CHAN1")                         # the front panel may have changed it
+    a.get_measure("FREQ", "CHAN1")
+    assert [c for c in a.s.sent if c.endswith("MAIN FREQuency")] == [":MEASurement1:MAIN FREQuency"] * 2
+    assert a.s.sent[-1] == ":MEASurement1:RESult?"
+
+
 def test_a_scpi_no_value_reading_is_nan():
     a = _adapter(BaseAdapter)
     assert math.isnan(a._parse_float("9.91E37")) and math.isnan(a._parse_float("-9.9e37"))
@@ -338,8 +366,18 @@ def test_a_reset_forgets_the_rigol_2k4k_math_operation():
 
 
 def test_the_driver_methods_keep_their_signatures():
-    import inspect
     params = inspect.signature(Oscilloscope.set_math_function).parameters
     assert list(params) == ["self", "math", "op", "src_a", "src_b"]
     with pytest.raises(TypeError):
         inspect.signature(Oscilloscope.set_channel_scale).bind(None, ch=1, completely_wrong=True)
+
+
+@pytest.mark.parametrize("cls, sent", [(RigolScope, "-1.0"), (RigolDS1000Z, "-1.0"), (KeysightScope, "1.0"),
+                                       (BaseAdapter, "1.0")])
+def test_an_offset_is_the_voltage_at_the_centre_of_the_screen_on_every_scope(cls, sent):
+    a = cls(_Session({":CHAN1:OFFS?": sent}), "IDN")
+    a.set_channel_offset(1, 1.0)
+    assert a.s.sent == [f":CHAN1:OFFS {sent}"]
+    assert a.get_channel_offset(1) == 1.0
+    a.set_channel_offset(1, 0.0)
+    assert a.s.sent[-1] == ":CHAN1:OFFS 0.0"                # a zero is never sent as -0.0

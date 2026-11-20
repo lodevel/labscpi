@@ -369,8 +369,6 @@ class BaseAdapter:
     @staticmethod
     def _bstr(on: bool) -> str: return "ON" if on else "OFF"
 
-
-    
     @staticmethod
     def _key(v) -> str:
         """A token family's key for ``v``: an enum's value, or the text upper-cased."""
@@ -428,6 +426,9 @@ class BaseAdapter:
     # `MATH1`); a higher number is still sent numbered, in the common form, and the instrument answers.
     # MATH_MODE_QUERY: a model naming its math commands by the operation ({mode}): the one this
     # driver set, else the scope's (read once, while it is not OFF).
+    # OFFSET_SIGN: an offset is the voltage at the centre of the screen (the reference offset, as
+    # SCPI); a model whose own offset shifts the signal instead (-1) has its sign flipped.
+    OFFSET_SIGN = 1
     MATH_TOKEN = "MATH"
     SINGLE_MATH = False
     MATH_MODE_QUERY: str | None = None
@@ -473,12 +474,14 @@ class BaseAdapter:
         return float(self.s.query(f"{self._cmd('SCALE', ch, math)}?"))
 
     def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
-        return float(self.s.query(f"{self._cmd('OFFSET', ch, math)}?"))
+        return self.OFFSET_SIGN * float(self.s.query(f"{self._cmd('OFFSET', ch, math)}?"))
 
     def set_channel_scale(self, ch: int, v_per_div: float, *, math: bool = False) -> None:
         self.s.write(f"{self._cmd('SCALE', ch, math)} {v_per_div}")
 
     def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
+        if self.OFFSET_SIGN < 0 and volts:          # (a zero stays 0, never -0.0)
+            volts = -volts
         self.s.write(f"{self._cmd('OFFSET', ch, math)} {volts}")
 
     def set_channel_coupling(self, ch: int, mode: str) -> None:

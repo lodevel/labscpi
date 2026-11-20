@@ -501,20 +501,6 @@ class Oscilloscope:
         vmin = float(self.get_measure(Measure.VMIN, src=src))
         return vmax, vmin
 
-    # SCPI IEEE-488.2 "measurement not available" sentinel. Most scopes
-    # return ~9.91e37 when a measurement cannot be evaluated (no trigger,
-    # signal absent, instrument in STOP, etc.). Distinct from "signal
-    # off-screen" — different reactions required (see autoscale_channel).
-    _NOMEAS_SENTINEL_THRESH = 1e30
-
-    @staticmethod
-    def _is_no_measurement(vmax: float, vmin: float) -> bool:
-        """True when EITHER reading is the IEEE-488.2 no-data sentinel
-        (~9.91e37). Caller treats this as 'no signal observable' rather
-        than 'signal off-screen' — zooming/offset changes don't help."""
-        return abs(vmax) > Oscilloscope._NOMEAS_SENTINEL_THRESH or \
-               abs(vmin) > Oscilloscope._NOMEAS_SENTINEL_THRESH
-
     @staticmethod
     def _extrema_ok(vmax: float, vmin: float) -> bool:
         if not (isfinite(vmax) and isfinite(vmin)): return False
@@ -577,10 +563,10 @@ class Oscilloscope:
         - Offset is reset to 0 V at the start of Phase A and after each
           scale change so the Rigol's vdiv-coupled offset auto-clamp
           doesn't drift the trace far off-screen during the hunt.
-        - The IEEE-488.2 sentinel ``9.91e37`` returned by ``VMAX/VMIN``
-          (signal absent / measurement not available) is handled the same
+        - A ``VMAX/VMIN`` with no value (the SCPI 9.91e37, read as NaN:
+          signal absent / measurement not available) is handled the same
           as "off-screen" — we keep zooming out. This is correct: at
-          1 mV/div a 30 V signal also reads as sentinel until enough
+          1 mV/div a 30 V signal also reads as no value until enough
           zoom-out brings it on screen. The exit gate is hitting the
           scope's vdiv clamp limit (`abs(vdiv - prev) <= eps`) — at that
           point we've exhausted the 1-2-5 ladder and the entry state is
@@ -663,17 +649,16 @@ class Oscilloscope:
         # All three "zoom out" branches use the same exit gate: when
         # `_set_scale_resilient` reports the scale didn't change (scope
         # clamped at min/max), restore the entry state and return. That
-        # naturally handles both "no signal connected" (sentinel reads
+        # naturally handles both "no signal connected" (no value read
         # all the way to max vdiv → clamp hit → restore) and "signal
-        # exists but is much bigger than the starting scale" (sentinel
-        # reads until the right scale is reached, then a valid extrema
+        # exists but is much bigger than the starting scale" (no value
+        # read until the right scale is reached, then a valid extrema
         # appears and the loop drops into the fit check).
         for _ in range(max_iters):
             vmax, vmin = self._get_vextrema(ch, math)
             need_zoom_out = (
-                self._is_no_measurement(vmax, vmin) or
                 not self._extrema_ok(vmax, vmin) or
-                not self._fits_80(vmax, vmin, -offs, vdiv)  # SCPI offset is subtractive: screen center = -scpi_offs
+                not self._fits_80(vmax, vmin, offs, vdiv)  # the offset is the voltage at the screen centre
             )
             if not need_zoom_out:
                 break  # signal visible and fits 80%
@@ -697,7 +682,7 @@ class Oscilloscope:
 
         # Re-measure after visibility phase
         vmax, vmin = self._get_vextrema(ch, math)
-        if self._is_no_measurement(vmax, vmin) or not self._extrema_ok(vmax, vmin):
+        if not self._extrema_ok(vmax, vmin):
             # Still nothing usable — restore entry state, don't leave the
             # scope at the max zoom-out.
             self._set_scale_resilient(ch, entry_vdiv, math)
@@ -706,17 +691,15 @@ class Oscilloscope:
             return float(_v), float(_o)
 
         # ---- Phase B: center to mid (rounded). If refused, keep current and finish. ----
-        # SCPI offset is subtractive on Rigol (and probably other scopes): the
-        # screen-center voltage is `-:CHAN:OFFS?`. To put the signal mid-point
-        # at the screen center, write the NEGATIVE of mid_req via the offset
-        # setter.
+        # The offset is the voltage at the screen centre (the driver flips a
+        # Rigol's own sign): to put the signal mid-point at the centre, write it.
         mid_req = self._round_sig2(0.5 * (vmax + vmin))
-        ok, offs_rb = self._try_set_offset(ch, -mid_req, math)
+        ok, offs_rb = self._try_set_offset(ch, mid_req, math)
         if ok:
-            offs = offs_rb  # raw SCPI value; screen center = -offs
+            offs = offs_rb  # the screen centre
 
         # If still not visible after centering, do one safety zoom-out and stop.
-        if not self._fits_80(vmax, vmin, -offs, vdiv):
+        if not self._fits_80(vmax, vmin, offs, vdiv):
             prev = vdiv
             vdiv, offs = self._set_scale_resilient(ch, self._snap125_up(vdiv * 1.5), math)
             if abs(vdiv - prev) <= max(1e-12, 1e-6 * prev):
@@ -734,9 +717,8 @@ class Oscilloscope:
             if abs(vdiv - prev) <= max(1e-12, 1e-6 * prev):
                 break  # hit min scale
 
-            # Re-center at mid; if refused, revert and stop. Same sign flip
-            # as Phase B — write -mid_req so the screen center sits at +mid_req.
-            ok, offs_rb = self._try_set_offset(ch, -mid_req, math)
+            # Re-center at mid; if refused, revert and stop (as Phase B).
+            ok, offs_rb = self._try_set_offset(ch, mid_req, math)
             if ok: offs = offs_rb
 
             # Read fresh vmax/vmin at the new (tighter) scale.
@@ -752,14 +734,14 @@ class Oscilloscope:
                 new_mid = self._round_sig2(0.5 * (vmax + vmin))
                 if abs(new_mid - mid_req) > 0.1 * vdiv:
                     mid_req = new_mid
-                    ok2, offs_rb2 = self._try_set_offset(ch, -mid_req, math)
+                    ok2, offs_rb2 = self._try_set_offset(ch, mid_req, math)
                     if ok2:
                         offs = offs_rb2
                         self._settle_acquisition()
                         vmax, vmin = self._get_vextrema(ch, math)
 
-            # Check fit (screen-center = -offs, see Phase A comment).
-            if not self._extrema_ok(vmax, vmin) or not self._fits_80(vmax, vmin, -offs, vdiv) or not ok:
+            # Check fit (the offset is the screen centre, see Phase A).
+            if not self._extrema_ok(vmax, vmin) or not self._fits_80(vmax, vmin, offs, vdiv) or not ok:
                 # revert to last good and stop
                 self._set_scale_resilient(ch, best_vdiv, math)
                 _ok2, _ = self._try_set_offset(ch, best_offs, math)  # may be ignored if refused

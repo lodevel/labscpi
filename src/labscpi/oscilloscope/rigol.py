@@ -46,6 +46,9 @@ class RigolScope(BrandAdapter):
     def set_time_position(self, sec: float) -> None:
         self.s.write(f":TIM:OFFS {sec}")
 
+    # Vertical: a Rigol offset shifts the signal (+1 V moves it up): the reference offset is its opposite.
+    OFFSET_SIGN = -1
+
     # Trigger: a single acquisition is done when :TRIG:STAT? reads STOP.
     TRIG_LEVEL_CMD = ":TRIG:EDGE:LEVel"
     TRIG_FORCE_CMD = ":TFORCe"
