@@ -9,7 +9,7 @@ from .base import BaseAdapter, BrandAdapter, Measure, TriggerSweepMode
 
 class RohdeSchwarzScope(BrandAdapter):
     brand = "Rohde&Schwarz"
-    vendor_aliases = ("R&S", "R&S", "ROHDE")
+    vendor_aliases = ("R&S", "R\u0026S", "ROHDE")
 
     # Commands of the RTB 2000 / RTM3000 / RTA4000 (R&S RTB 2 User Manual v15, firmware 03.000 or
     # later: measurement places 5-8 and MEASurement:TIMeout:AUTO come with it).
