@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from .base import BaseAdapter, BrandAdapter
+from .base import BaseAdapter, BrandAdapter, MathOperator
 
 class RohdeSchwarzScope(BrandAdapter):
     brand = "Rohde&Schwarz"
@@ -29,10 +29,30 @@ class RohdeSchwarzScope(BrandAdapter):
         },
     }
 
-    # Math channel n is CALCulate:MATH<n> (RTB2000/RTM3000/RTA4000 manuals, CALCulate:MATH<m>:SCALe /
-    # :STATe; there is no :OFFSet, the vertical position is :POSition in divisions). As a source
-    # (MEASurement<m>:SOURce) a channel is CH<n> and a math channel MA<n>.
+    # Math channel n is CALCulate:MATH<n> (RTB 2 User Manual 1333.1611.02 v15 §16.6.2; RTM3000, RTA4000
+    # the same): :SCALe in V/div (p.352), :STATe (p.350). As a source (MEASurement<m>:SOURce, p.389) a
+    # channel is CH<n> and a math channel MA<n>.
     MATH_TOKEN = "CALCulate:MATH"
+    # The expression's operation (CALCulate:MATH<m>[:EXPRession][:DEFine], p.351).
+    _EXPRESSION = {"ADD": "ADD", "SUBTRACT": "SUB", "MULTIPLY": "MUL", "DIVIDE": "DIV"}
+
+    def set_math_function(self, math: int, op: MathOperator | str, src_a: str, src_b: str) -> None:
+        # CALCulate:MATH<m>[:EXPRession][:DEFine] "SUB(CH1,CH2)" (p.350-351)
+        key = op.value if hasattr(op, "value") else str(op).upper()
+        expr = f"{self._EXPRESSION.get(key, key)}({self.source_token(src_a)},{self.source_token(src_b)})"
+        self.s.write(f'{self._math_ns(math)}:EXPR:DEF "{expr}"')
+
+    # A math channel's offset is its vertical position, in divisions (CALCulate:MATH<m>:POSition, p.352):
+    # volts = divisions x its scale (CALCulate:MATH<m>:SCALe, V/div).
+    def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
+        if not math:
+            return super().set_channel_offset(ch, volts)
+        self.s.write(f"{self._math_ns(ch)}:POS {volts / self.get_channel_scale(ch, math=True)}")
+
+    def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
+        if not math:
+            return super().get_channel_offset(ch)
+        return float(self.s.query(f"{self._math_ns(ch)}:POS?")) * self.get_channel_scale(ch, math=True)
 
     def source_token(self, src: str) -> str:
         m = re.fullmatch(r"(CHAN|MATH)([1-9][0-9]*)", src)

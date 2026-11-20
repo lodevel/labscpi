@@ -540,6 +540,13 @@ class BaseAdapter:
         ns = self._math_ns(math)
         self.s.write(f"{ns}:OPER {self._tok('math', op)}")
 
+    def set_math_function(self, math: int, op: MathOperator | str, src_a: str, src_b: str) -> None:
+        """Math channel ``math`` = ``src_a <op> src_b`` (sources CHAN<n> / MATH<n>): its operation, then
+        its two sources. A model whose manual defines it otherwise (an expression) overrides this."""
+        self.set_math_operator(math, op)
+        self.set_math_source(math, 1, src_a)
+        self.set_math_source(math, 2, src_b)
+
     # A math channel's display (scale, offset, on/off) is set by the channel functions with math=True.
 
 

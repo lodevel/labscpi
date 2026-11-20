@@ -250,6 +250,10 @@ class Oscilloscope:
     def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
         self._adapter.set_math_operator(math, op)  # type: ignore
 
+    @require_connected
+    def set_math_function(self, math: int, op: MathOperator | str, src_a: str, src_b: str) -> None:
+        self._adapter.set_math_function(math, op, src_a, src_b)  # type: ignore
+
 
     @require_connected
     def get_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> float:

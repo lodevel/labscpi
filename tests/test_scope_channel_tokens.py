@@ -14,15 +14,17 @@ from labscpi.oscilloscope.rohde_schwarz import RohdeSchwarzScope
 
 
 class _Session:
-    def __init__(self):
-        self.sent = []
+    """Records what is sent; a query answers from *answers* (by command), else "1"."""
+
+    def __init__(self, answers=None):
+        self.sent, self.answers = [], answers or {}
 
     def write(self, cmd):
         self.sent.append(cmd)
 
     def query(self, cmd):
         self.sent.append(cmd)
-        return "1"
+        return self.answers.get(cmd, "1")
 
 
 # Each model's math-channel header, from its programming manual (analog is CHAN<n> everywhere).
@@ -46,8 +48,12 @@ def _src(cls, word, n):
     return _math(cls, n) if word == "MATH" else f"CHAN{n}"
 
 
-def _adapter(cls):
-    return cls(_Session(), "IDN")
+def _adapter(cls, **answers):
+    return cls(_Session({k.replace("_", ":"): v for k, v in answers.items()}), "IDN")
+
+
+# Models whose math 1 has its own dialect (tested apart below): the Rigol 2000/4000 :CALCulate.
+PLAIN = [cls for cls in MATH if cls is not RigolMSO2k4k]
 
 
 def test_every_registered_adapter_is_built_by_its_constructor():
@@ -60,12 +66,18 @@ def test_every_registered_adapter_is_built_by_its_constructor():
 def test_a_math_channel_gets_its_models_token_and_an_analog_one_chan(cls):
     a = _adapter(cls)
     a.set_channel_scale(2, 0.5, math=True)
-    a.set_channel_offset(1, -1.0, math=True)
     a.set_channel_scale(8, 0.2)
-    assert a.s.sent == [f":{_math(cls, 2)}:SCAL 0.5", f":{_math(cls, 1)}:OFFS -1.0", ":CHAN8:SCAL 0.2"]
+    assert a.s.sent == [f":{_math(cls, 2)}:SCAL 0.5", ":CHAN8:SCAL 0.2"]
 
 
-@pytest.mark.parametrize("cls", list(MATH))
+@pytest.mark.parametrize("cls", [c for c in PLAIN if c is not RohdeSchwarzScope])
+def test_a_math_channels_offset_gets_its_models_token(cls):
+    a = _adapter(cls)
+    a.set_channel_offset(1, -1.0, math=True)
+    assert a.s.sent == [f":{_math(cls, 1)}:OFFS -1.0"]
+
+
+@pytest.mark.parametrize("cls", PLAIN)
 def test_a_math_channel_is_shown_or_hidden_by_its_models_token(cls):
     a = _adapter(cls)
     a.set_channel_enabled(1, False, math=True)
@@ -83,13 +95,77 @@ def test_a_source_reaches_the_instrument_in_the_models_spelling(cls):
     assert a.source_token("EXT") == "EXT"
 
 
-@pytest.mark.parametrize("cls", list(MATH))
-def test_a_math_definition_names_its_slot_and_its_operands_in_the_models_spelling(cls):
+@pytest.mark.parametrize("cls", [c for c in PLAIN if c is not RohdeSchwarzScope])
+def test_a_math_definition_is_its_operation_then_its_sources_in_the_models_spelling(cls):
     a = _adapter(cls)
-    a.set_math_source(2, 1, "CHAN5")
-    a.set_math_source(2, 2, "MATH1")
-    assert a.s.sent == [f":{_math(cls, 2)}:SOUR1 {_src(cls, 'CHAN', 5)}",
+    a.set_math_function(2, "SUBTRACT", "CHAN5", "MATH1")
+    sub = "SUBTract" if cls is BaseAdapter else "SUBT"
+    assert a.s.sent == [f":{_math(cls, 2)}:{'OPERation' if MATH[cls] == 'FUNCtion' else 'OPER'} {sub}",
+                        f":{_math(cls, 2)}:SOUR1 {_src(cls, 'CHAN', 5)}",
                         f":{_math(cls, 2)}:SOUR2 {_src(cls, 'MATH', 1)}"]
+
+
+# --- Rigol DS/MSO2000(A), DS/MSO4000: math 1 is the :CALCulate subsystem (DS2000 PG p.2-70 on) ---
+
+def test_rigol_2k4k_defines_its_math_with_calculate_mode_and_the_operations_sources():
+    a = _adapter(RigolMSO2k4k, **{":CALCulate_MODE?": "SUB"})
+    a.set_math_function(1, "SUBTRACT", "CHAN1", "CHAN2")
+    assert a.s.sent == [":CALCulate:MODE SUB",
+                        ":CALCulate:MODE?", ":CALCulate:SUB:SA CHAN1",
+                        ":CALCulate:MODE?", ":CALCulate:SUB:SB CHAN2"]
+
+
+@pytest.mark.parametrize("op, mode", [("ADD", "ADD"), ("MULTIPLY", "MULTiply"), ("DIVIDE", "DIVision")])
+def test_rigol_2k4k_names_each_operation_as_calculate_mode_does(op, mode):
+    a = _adapter(RigolMSO2k4k)
+    a.set_math_operator(1, op)
+    assert a.s.sent == [f":CALCulate:MODE {mode}"]
+
+
+def test_rigol_2k4k_scales_and_offsets_its_math_under_the_current_operation():
+    a = _adapter(RigolMSO2k4k, **{":CALCulate_MODE?": "MULT", ":CALCulate_MULT_VSCale?": "2.0"})
+    a.set_channel_scale(1, 0.5, math=True)
+    a.set_channel_offset(1, -1.0, math=True)
+    assert a.get_channel_scale(1, math=True) == 2.0
+    assert [c for c in a.s.sent if not c.endswith("MODE?")] == [
+        ":CALCulate:MULT:VSCale 0.5", ":CALCulate:MULT:VOFFset -1.0", ":CALCulate:MULT:VSCale?"]
+
+
+def test_rigol_2k4k_shows_its_math_with_its_operation_and_hides_it_with_off():
+    a = _adapter(RigolMSO2k4k, **{":CALCulate_MODE?": "OFF"})
+    a.set_math_operator(1, "DIVIDE")
+    a.set_channel_enabled(1, False, math=True)
+    a.set_channel_enabled(1, True, math=True)
+    assert a.s.sent == [":CALCulate:MODE DIVision", ":CALCulate:MODE OFF", ":CALCulate:MODE DIVision"]
+    assert a.is_channel_enabled(1, math=True) is False
+
+
+def test_rigol_2k4k_math_2_and_analog_channels_keep_the_common_form():
+    a = _adapter(RigolMSO2k4k)
+    a.set_channel_scale(2, 0.5, math=True)
+    a.set_channel_scale(1, 0.5)
+    a.set_math_operator(2, "ADD")
+    assert a.s.sent == [":MATH2:SCAL 0.5", ":CHAN1:SCAL 0.5", ":MATH2:OPER ADD"]
+
+
+# --- R&S RTB/RTM/RTA: an expression, and a position in divisions (RTB 2 UM §16.6.2) ---
+
+@pytest.mark.parametrize("op, word", [("ADD", "ADD"), ("SUBTRACT", "SUB"), ("MULTIPLY", "MUL"), ("DIVIDE", "DIV")])
+def test_rs_defines_a_math_channel_by_its_expression(op, word):
+    a = _adapter(RohdeSchwarzScope)
+    a.set_math_function(2, op, "CHAN1", "MATH1")
+    assert a.s.sent == [f':CALCulate:MATH2:EXPR:DEF "{word}(CH1,MA1)"']
+
+
+def test_rs_math_offset_is_its_position_in_divisions_of_its_scale():
+    a = _adapter(RohdeSchwarzScope, **{":CALCulate_MATH2_SCAL?": "0.5", ":CALCulate_MATH2_POS?": "-2"})
+    a.set_channel_offset(2, -1.0, math=True)
+    assert a.get_channel_offset(2, math=True) == -1.0
+    assert a.s.sent == [":CALCulate:MATH2:SCAL?", ":CALCulate:MATH2:POS -2.0",
+                        ":CALCulate:MATH2:POS?", ":CALCulate:MATH2:SCAL?"]
+    analog = _adapter(RohdeSchwarzScope)
+    analog.set_channel_offset(1, 0.3)
+    assert analog.s.sent == [":CHAN1:OFFS 0.3"]
 
 
 def test_a_trigger_on_a_math_channel_uses_the_models_token():

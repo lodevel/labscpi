@@ -111,8 +111,7 @@ The codegen-targeted public surface of `labscpi.oscilloscope_scpi.Oscilloscope` 
 | `set_time_position` | `(sec: float) -> None` | Maps `scope.configure_timebase.time_position_s`. |
 | `set_trigger` | `(*, edge_src: str, level: float \| None = None, slope: str \| None = None) -> None` | Maps `scope.configure_trigger` core. edge_src is `CHAN<n>`, `MATH<n>` or `EXT`. slope in driver tokens {POS, NEG, RFAL}. A `level` / `slope` left out (None) is not written; the scope keeps its own. |
 | `set_trigger_sweep` | `(mode: str) -> None` | Maps `scope.configure_trigger.sweep`. mode in driver tokens {AUTO, NORM, SINGLE}. |
-| `set_math_source` | `(math: int, slot: 1 \| 2, src: str) -> None` | Maps `scope.configure_channel.operand_a/b` (math channel). `src` is `CHAN<n>` or `MATH<n>`. |
-| `set_math_operator` | `(math: int, op: str) -> None` | Maps `scope.configure_channel.operation` (math channel). op in {ADD, SUBTRACT, MULTIPLY, DIVIDE}. |
+| `set_math_function` | `(math: int, op: str, src_a: str, src_b: str) -> None` | Maps `scope.configure_channel.operation` + `operand_a/b` (math channel). op in {ADD, SUBTRACT, MULTIPLY, DIVIDE}; sources `CHAN<n>` or `MATH<n>`. Each model spells it (operation + sources, or an expression). |
 | `run` | `() -> None` | Maps `scope.run`. |
 | `stop` | `() -> None` | Maps `scope.stop`. |
 | `force_trigger` | `() -> None` | Maps `scope.force_trigger`. |
