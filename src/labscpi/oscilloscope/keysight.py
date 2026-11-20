@@ -93,7 +93,6 @@ class KeysightScope(BrandAdapter):
         self.s.write(f"{ns}:OPERation {self._tok('math', op)}")
 
 
-
 class KeysightSingleMath(KeysightScope):
     # InfiniiVision 2000 X / 3000 X (A models): one math function, named bare (:FUNCtion:SCALe,
     # measure source FUNCtion; 2000 X PG v02.30 p.278, :MEASure:SOURce p.361).

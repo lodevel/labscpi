@@ -90,6 +90,9 @@ class MathOperator(Enum):
     BSTATE = "BSTATE"
     SERCHART = "SERCHART"
 
+# A source as a procedure names it: CHAN<n> (analog) or MATH<n> (math).
+SOURCE_RE = re.compile(r"(CHAN|MATH)([1-9][0-9]*)")
+
 # ---------------------------
 # Exceptions
 # ---------------------------
@@ -393,25 +396,10 @@ class BaseAdapter:
 
     def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
         """Show/hide a channel (an analog one, or math channel ``ch`` with ``math=True``) on screen."""
-        chan = self._chan(ch, math)
-        for cmd in (f":{chan}:DISP {self._bstr(on)}",    # Keysight/Rigol
-                    f":{chan}:STAT {self._bstr(on)}"):   # Rohde & Schwarz
-            try:
-                self.s.write(cmd)
-                return
-            except Exception:
-                continue
-        raise NotSupportedError("Channel display enable not supported by this model")
+        self.s.write(f":{self._chan(ch, math)}:DISP {self._bstr(on)}")
 
     def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
-        """Return True/False if query supported, else None."""
-        chan = self._chan(ch, math)
-        for q in (f":{chan}:DISP?", f":{chan}:STAT?"):
-            try:
-                return self._parse_bool(self.s.query(q))
-            except Exception:
-                continue
-        return None
+        return self._parse_bool(self.s.query(f":{self._chan(ch, math)}:DISP?"))
 
 
     # Timebase
@@ -440,7 +428,7 @@ class BaseAdapter:
 
     def source_token(self, src: str) -> str:
         """A source as a procedure names it (``CHAN<n>``, ``MATH<n>``) -> this model's token; anything else as given."""
-        m = re.fullmatch(r"(CHAN|MATH)([1-9][0-9]*)", src)
+        m = SOURCE_RE.fullmatch(src)
         return self._chan(int(m.group(2)), m.group(1) == "MATH") if m else src
 
     def get_channel_scale(self, ch: int, *, math: bool = False) -> float:

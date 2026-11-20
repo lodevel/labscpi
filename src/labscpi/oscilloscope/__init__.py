@@ -126,8 +126,8 @@ for _mod in _pkgutil.iter_modules(__path__):
 # and selection are automatic; this list is import-surface convenience for
 # the shipped adapters, which the shim and external tests import by name.
 from .facade import Oscilloscope
-from .keysight import KeysightScope
-from .rigol import RigolMSO2k4k, RigolScope
+from .keysight import KeysightScope, KeysightSingleMath
+from .rigol import RigolDS1000Z, RigolMSO2k4k, RigolScope
 from .rohde_schwarz import RohdeSchwarzScope
 
 __all__ = [
@@ -136,5 +136,5 @@ __all__ = [
     "ScopeError", "NotConnectedError", "SCPIError", "NotSupportedError", "RangeError",
     "BaseAdapter", "BrandAdapter",
     "with_retries", "require_connected",
-    "RigolScope", "RigolMSO2k4k", "KeysightScope", "RohdeSchwarzScope",
+    "RigolScope", "RigolMSO2k4k", "RigolDS1000Z", "KeysightScope", "KeysightSingleMath", "RohdeSchwarzScope",
 ]

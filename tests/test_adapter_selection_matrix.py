@@ -26,12 +26,9 @@ same vendor-alias match even though the MODEL_PATTERNS regex does not hit.
 A DS1054Z therefore gets the MSO2k4k model adapter instead of the general
 RigolScope. Pinned here as OLD behavior; corrected in the new package.
 
-SWITCH NOTE (switch commit): labscpi.oscilloscope_scpi is now a shim that
-re-exports the labscpi.oscilloscope package, so this matrix now pins the
-SHIM import path and the quirk case asserts the CORRECTED answer
-(RigolScope). The pre-switch recording above is preserved verbatim in git
-history with the old implementation; revert the switch commit to restore
-both.
+Now: labscpi.oscilloscope_scpi is a shim over the labscpi.oscilloscope
+package, so this matrix pins the package's selector through the shim path;
+a DS1054Z gets its one-math model adapter RigolDS1000Z.
 """
 from __future__ import annotations
 
@@ -62,11 +59,7 @@ IDN_JUNK = "garbage-no-commas"
 @pytest.mark.parametrize(
     ("idn", "expected"),
     [
-        # KNOWN DEFECT — FIXED BY THE SWITCH: through the shim this import
-        # path now runs the package's two-stage selector, so the DS1054Z
-        # correctly gets the general RigolScope (see SWITCH NOTE in the
-        # module docstring; old recording: RigolMSO2k4k).
-        # Since the model adapter for the one-math DS/MSO1000Z it gets RigolDS1000Z.
+        # DS1000Z -> its one-math model adapter.
         pytest.param(IDN_RIGOL_DS1054Z, RigolDS1000Z, id="rigol-ds1054z"),
         pytest.param("RIGOL TECHNOLOGIES,MSO1104Z,DS1ZD000000001,00.04.04", RigolDS1000Z, id="rigol-mso1104z"),
         pytest.param("RIGOL TECHNOLOGIES,DS1202Z-E,DS1ZE000000001,00.06.02", RigolDS1000Z, id="rigol-ds1202z-e"),

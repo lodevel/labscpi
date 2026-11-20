@@ -57,7 +57,7 @@ PLAIN = [cls for cls in MATH if cls is not RigolMSO2k4k]
 
 
 def test_every_registered_adapter_is_built_by_its_constructor():
-    assert set(_ADAPTERS) >= set(MATH) - {BaseAdapter}
+    assert set(_ADAPTERS) == set(MATH) - {BaseAdapter}       # a new adapter needs its tokens pinned here
     for cls in [BaseAdapter, *_ADAPTERS]:
         assert isinstance(cls(_Session(), "IDN"), cls)
 
@@ -184,3 +184,38 @@ def test_a_measure_source_named_math_reaches_the_adapter_in_its_spelling():
     sc.enable_measurement(ref=1, kind="RR_DELAY", source_channel="MATH2", source_channel_2="CHAN6")
     sc.measure_stats("VPP", "MATH3")
     assert calls == [("RR_DELAY", "FUNCtion2", "CHAN6"), ("VPP", "FUNCtion3")]
+
+
+# --- R&S trigger and measurements (RTB 2 UM §16.5, §16.7.2) ---
+
+def test_rs_triggers_on_the_a_trigger_with_its_level_per_source():
+    a = _adapter(RohdeSchwarzScope)
+    a.set_trigger(edge_src="CHAN2", level=1.5, slope="BOTH")
+    a.set_trigger(edge_src="EXT", level=0.5)
+    a.set_trigger_sweep("NORM")
+    a.set_trigger_sweep("SINGLE")
+    assert a.s.sent == [":TRIGger:A:TYPE EDGE", ":TRIGger:A:SOURce CH2", ":TRIGger:A:LEVel2 1.5",
+                        ":TRIGger:A:EDGE:SLOPe EITHer",
+                        ":TRIGger:A:TYPE EDGE", ":TRIGger:A:SOURce EXT", ":TRIGger:A:LEVel5 0.5",
+                        ":TRIGger:A:MODE NORM", ":SINGle"]
+
+
+def test_rs_measures_on_measurement_place_1():
+    a = _adapter(RohdeSchwarzScope, **{":MEASurement1_RESult?": "2.5"})
+    assert a.get_measure("AVG", "MATH1") == 2.5
+    a.enable_measure("RF_DELAY", "CHAN1", "CHAN2")
+    assert a.s.sent == [":MEASurement1:MAIN MEAN", ":MEASurement1:SOURce MA1", ":MEASurement1:ENABle ON",
+                        ":MEASurement1:RESult?",
+                        ":MEASurement1:MAIN DEL", ":MEASurement1:SOURce CH1,CH2",
+                        ":MEASurement1:DELay:SLOPe POSitive,NEGative", ":MEASurement1:ENABle ON"]
+
+
+def test_rs_reads_measurement_statistics():
+    a = _adapter(RohdeSchwarzScope, **{":MEASurement1_RESult_AVG?": "1", ":MEASurement1_RESult_NPEak?": "0.5",
+                                        ":MEASurement1_RESult_PPEak?": "1.5", ":MEASurement1_RESult_STDDev?": "0.1"})
+    a.enable_measure_stats(True)
+    assert a.measure_stats("VPP", "CHAN3") == {"MEAN": 1.0, "MIN": 0.5, "MAX": 1.5, "STD": 0.1}
+    a.clear_measure_stats()
+    assert a.s.sent[0] == ":MEASurement1:STATistics ON"
+    assert a.s.sent[1:3] == [":MEASurement1:MAIN PEAK", ":MEASurement1:SOURce CH3"]
+    assert a.s.sent[-1] == ":MEASurement1:STATistics:RESet"

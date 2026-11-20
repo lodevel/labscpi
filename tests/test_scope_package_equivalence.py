@@ -71,11 +71,7 @@ def registry():
 @pytest.mark.parametrize(
     ("idn", "expected"),
     [
-        # THE FIX for the pinned quirk: the OLD code returns RigolMSO2k4k for
-        # a DS1054Z (most-derived-first + vendor-alias fallback in the model
-        # class's inherited select() — see test_adapter_selection_matrix.py).
-        # CORRECT: a DS-series model matches no MODEL_PATTERNS, so the
-        # general brand adapter RigolScope must be selected.
+        # A DS1054Z gets its one-math model adapter (its model field matches RigolDS1000Z).
         pytest.param(IDN_RIGOL_DS1054Z, RigolDS1000Z, id="rigol-ds1054z"),
         # Identical to the old recording from here on:
         pytest.param(IDN_RIGOL_MSO2202, RigolMSO2k4k, id="rigol-mso2202"),
@@ -126,7 +122,7 @@ def test_nested_series_model_leaf_wins(registry) -> None:
 # ---------------------------------------------------------------------------
 def test_cross_brand_model_pattern_never_crosses_brands(registry) -> None:
     class KeysightMsoClash(KeysightScope):
-        # Deliberately IDENTICAL pattern to RigolMSO2k4k's. Stage 1 decides
+        # A pattern that also hits the Rigol MSO2202A. Stage 1 decides
         # the brand from the vendor field alone; stage 2 only ever tests
         # the winning brand's own model adapters, so this class must never
         # be selected for a Rigol IDN.

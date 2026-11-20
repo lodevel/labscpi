@@ -107,21 +107,9 @@ class RigolScope(BrandAdapter):
 
 
 class RigolMSO2k4k(RigolScope):
-    # Deliberate mechanical delta from the old module: the raw-IDN pattern
-    # ",MSO?[24]\d{2}" (leading comma = a field boundary in the raw IDN)
-    # becomes the model-field-anchored "^MSO?[24]\d{2}", because the new
-    # pick_adapter tests MODEL_PATTERNS against the parsed MODEL field
-    # only. EXACT consequence: identical selection on the model field, and
-    # the old whole-IDN search's ability to hit a LOOKALIKE IN THE SERIAL
-    # FIELD (a serial like "MS241..." also sits after a comma) is gone —
-    # model-field scoping stops serial-field lookalike hits by
-    # construction. That stray-hit behavior is subsumed by the quirk fix:
-    # in the old selector any Rigol IDN already ended up on this class via
-    # the vendor-alias fallback, so removing both defects together changes
-    # exactly the pinned quirk cases and nothing else.
-    # (No decorator: subclassing BrandAdapter IS registration — base.py.)
+    # DS/MSO2000(A) and DS/MSO4000(E), matched on the model field.
     MODEL_PATTERNS = (re.compile(r"^(DS|MSO)[24]\d{3}", re.I),)
-    # DS/MSO2000(A) and DS/MSO4000. One math channel, named bare: measure source `MATH`
+    # One math channel, named bare: measure source `MATH`
     # (DS2000 Programming Guide PGA13100-1110, :MEASure:SOURce p.2-248).
     SINGLE_MATH = True
 

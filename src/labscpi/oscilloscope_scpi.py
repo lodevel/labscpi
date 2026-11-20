@@ -12,10 +12,10 @@ on hardware.
 
 Deltas carried by the switch (owner-approved):
 
-* ``pick_adapter`` is the package's two-stage brand→model selector. It
-  fixes the pinned DS1054Z quirk: a DS-series Rigol now selects the
-  general ``RigolScope``, no longer the ``RigolMSO2k4k`` model adapter
-  (see tests/test_scope_package_equivalence.py).
+* ``pick_adapter`` is the package's two-stage brand→model selector: a Rigol
+  gets the model adapter its model field matches (RigolDS1000Z for a
+  DS/MSO1000Z, RigolMSO2k4k for a DS/MSO2000/4000), else the general
+  ``RigolScope`` (see tests/test_scope_package_equivalence.py).
 * ``BrandAdapter._models`` / ``register_model`` / ``select`` no longer
   exist — superseded by ``__init_subclass__`` auto-registration in the
   package (subclassing IS registration). A grep across all consumer
@@ -45,9 +45,9 @@ from .oscilloscope import (
     with_retries,
 )
 from .oscilloscope.base import _Session
-from .oscilloscope.keysight import KeysightScope
+from .oscilloscope.keysight import KeysightScope, KeysightSingleMath
 from .oscilloscope.mocks import MockResourceManager, MockScopeResource
-from .oscilloscope.rigol import RigolMSO2k4k, RigolScope
+from .oscilloscope.rigol import RigolDS1000Z, RigolMSO2k4k, RigolScope
 from .oscilloscope.rohde_schwarz import RohdeSchwarzScope
 
 __all__ = [
@@ -57,6 +57,6 @@ __all__ = [
     "BaseAdapter", "BrandAdapter",
     "with_retries", "require_connected",
     "_Session",  # private, but part of the old module's importable surface
-    "RigolScope", "RigolMSO2k4k", "KeysightScope", "RohdeSchwarzScope",
+    "RigolScope", "RigolMSO2k4k", "RigolDS1000Z", "KeysightScope", "KeysightSingleMath", "RohdeSchwarzScope",
     "MockScopeResource", "MockResourceManager",
 ]
