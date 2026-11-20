@@ -55,11 +55,7 @@ class RigolScope(BrandAdapter):
     # Trigger
     TRIG_LEVEL_CMD = ":TRIG:EDGE:LEVel"
 
-    # Math
-    def _math_ns(self, math: int | str) -> str:
-        m = int(math)
-        if m < 1: raise ValueError("math must be >= 1")
-        return f":MATH{m}"
+    # Math channels: the base MATH_TOKEN, ``MATH<n>`` (``:MATH<n>:SCALe``, measure source ``MATH<n>``).
 
     def clear_measures(self) -> None:
         
@@ -125,3 +121,7 @@ class RigolMSO2k4k(RigolScope):
     # exactly the pinned quirk cases and nothing else.
     # (No decorator: subclassing BrandAdapter IS registration — base.py.)
     MODEL_PATTERNS = (re.compile(r"^MSO?[24]\d{2}", re.I),)
+    # One math channel, named bare: measure source `MATH` (DS2000 Programming Guide, :MEASure:SOURce).
+    # Its math display is set under :CALCulate:<operation>:VSCale/VOFFset, which the channel
+    # functions do not spell: the instrument refuses `:MATH:SCAL` there.
+    SINGLE_MATH = True

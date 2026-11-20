@@ -81,16 +81,13 @@ class KeysightScope(BrandAdapter):
     def get_trigger_status(self) -> bool:
         return self.s.query(":TER?").strip().endswith("1")
 
-    # Math
-    def _math_ns(self, math: int | str) -> str:
-        m = int(math)
-        if m < 1: raise ValueError("math must be >= 1")
-        return f":FUNCtion{m}"
+    # Math channels are FUNCtion<n> (``:FUNCtion<n>:SCALe``, measure source ``FUNCtion<n>``).
+    MATH_TOKEN = "FUNCtion"
 
     def set_math_source(self, math: int, slot: int, src: str) -> None:
         if slot not in (1, 2): raise ValueError("slot must be 1 or 2")
         ns = self._math_ns(math)
-        self.s.write(f"{ns}:SOUR{slot} {src}")
+        self.s.write(f"{ns}:SOUR{slot} {self._source(src)}")
 
     def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
         ns = self._math_ns(math)

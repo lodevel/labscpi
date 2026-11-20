@@ -100,21 +100,19 @@ The codegen-targeted public surface of `labscpi.oscilloscope_scpi.Oscilloscope` 
 | `read_measurement` | `(ref: int) -> float` | Read the most-recent value for the previously-enabled `{ref}`. Maps the second call of `scope.measure`. |
 | `save_screenshot` | `(filename: str, *, label: str \| None = None) -> None` | Capture a screenshot and write it to `filename` (relative to cwd). Maps `scope.screenshot`. |
 | `close` | `() -> None` | Release the VISA session. Idempotent. |
-| `set_channel_scale` | `(ch: int, v_per_div: float) -> None` | Maps `scope.configure_channel.scale_v_per_div`. |
-| `set_channel_offset` | `(ch: int, volts: float) -> None` | Maps `scope.configure_channel.offset_v`. |
+| `set_channel_scale` | `(ch: int, v_per_div: float, *, math: bool = False) -> None` | Maps `scope.configure_channel.scale_v_per_div`. `math=True`: math channel `ch` (`channel_type` math). |
+| `set_channel_offset` | `(ch: int, volts: float, *, math: bool = False) -> None` | Maps `scope.configure_channel.offset_v`. `math=True`: math channel `ch`. |
 | `set_channel_coupling` | `(ch: int, mode: str) -> None` | Maps `scope.configure_channel.coupling`. mode in {AC, DC, GND}. |
-| `set_channel_enabled` | `(ch: int, on: bool) -> None` | Maps `scope.configure_channel.enabled`. |
+| `set_channel_enabled` | `(ch: int, on: bool, *, math: bool = False) -> None` | Maps `scope.configure_channel.enabled`. `math=True`: math channel `ch`. |
 | `set_channel_units` | `(ch: int, unit: str) -> None` | Maps `scope.configure_channel.units`. unit in {V, A}. |
 | `set_probe_attenuation` | `(ch: int, factor: float) -> None` | Maps `scope.configure_channel.probe_attenuation`. |
 | `set_probe_sensitivity` | `(ch: int, v_per_a: float) -> None` | Maps `scope.configure_channel.probe_sensitivity_v_per_a`. |
 | `set_time_scale` | `(sec_per_div: float) -> None` | Maps `scope.configure_timebase.time_scale_s_per_div`. |
 | `set_time_position` | `(sec: float) -> None` | Maps `scope.configure_timebase.time_position_s`. |
-| `set_trigger` | `(*, edge_src: str, level: float \| None = None, slope: str \| None = None) -> None` | Maps `scope.configure_trigger` core. slope in driver tokens {POS, NEG, RFAL}. A `level` / `slope` left out (None) is not written; the scope keeps its own. |
+| `set_trigger` | `(*, edge_src: str, level: float \| None = None, slope: str \| None = None) -> None` | Maps `scope.configure_trigger` core. edge_src is `CHAN<n>`, `MATH<n>` or `EXT`. slope in driver tokens {POS, NEG, RFAL}. A `level` / `slope` left out (None) is not written; the scope keeps its own. |
 | `set_trigger_sweep` | `(mode: str) -> None` | Maps `scope.configure_trigger.sweep`. mode in driver tokens {AUTO, NORM, SINGLE}. |
-| `set_math_source` | `(math: int, slot: 1 \| 2, src: str) -> None` | Maps `scope.configure_math.operand_a/b`. |
-| `enable_math` | `(math: int, on: bool, op: str) -> None` | Maps `scope.configure_math.operation`. op in {ADD, SUBTRACT, MULTIPLY, DIVIDE}. |
-| `set_math_scale` | `(math: int, v_per_div: float) -> None` | Maps `scope.configure_math.scale_v_per_div`. |
-| `set_math_offset` | `(math: int, volts: float) -> None` | Maps `scope.configure_math.offset_v`. |
+| `set_math_source` | `(math: int, slot: 1 \| 2, src: str) -> None` | Maps `scope.configure_channel.operand_a/b` (math channel). `src` is `CHAN<n>` or `MATH<n>`. |
+| `set_math_operator` | `(math: int, op: str) -> None` | Maps `scope.configure_channel.operation` (math channel). op in {ADD, SUBTRACT, MULTIPLY, DIVIDE}. |
 | `run` | `() -> None` | Maps `scope.run`. |
 | `stop` | `() -> None` | Maps `scope.stop`. |
 | `force_trigger` | `() -> None` | Maps `scope.force_trigger`. |
@@ -125,7 +123,7 @@ The codegen-targeted public surface of `labscpi.oscilloscope_scpi.Oscilloscope` 
 | `clear_io` | `() -> None` | Maps `scope.clear_io`. VISA-level clear + buffer flush + error-queue drain. |
 | `reset` | `(opc_timeout_ms: int = 8000) -> None` | Maps `scope.reset`. Codegen calls without args. |
 | `menu_off` | `() -> None` | Maps `scope.menu_off`. |
-| `autoscale_channel` | `(ch: int) -> tuple[float, float]` | Maps `scope.autoscale_channel`. Returns (final_scale, final_offset). |
+| `autoscale_channel` | `(ch: int, *, math: bool = False) -> tuple[float, float]` | Maps `scope.autoscale_channel`. Returns (final_scale, final_offset). |
 | `write_raw` | `(cmd: str) -> None` | Maps `scope.write_raw`. |
 | `query_raw` | `(cmd: str) -> str` | Maps `scope.query_raw`. |
 
@@ -378,7 +376,7 @@ Arm a measurement of `kind` on `source_channel` (plus `source_channel_2` for dua
 |---|---|---|
 | `ref` | int | The `{N}` measurement id this binds. Used by `read_measurement(ref)` to identify which (kind, channel[, channel_2]) to query. |
 | `kind` | str | One of the 25 SCPI tokens: `AVG`, `RMS`, `VPP`, `VMAX`, `VMIN`, `TOP`, `BASE`, `RISE`, `FALL`, `FREQ`, `PERIOD`, `PWID`, `NWID`, `PDUTY`, `NDUTY`, `PHASE`, `DELAY`, `RR_DELAY`, `RF_DELAY`, `FR_DELAY`, `FF_DELAY`, `RR_PHASE`, `RF_PHASE`, `FR_PHASE`, `FF_PHASE`. The 8 edge-locked variants use Rigol-native SCPI tokens (`RRDelay`/.../`FFPHase`) as the cross-vendor default; non-Rigol adapters inherit these names and can override in a future vendor patch if their dialect differs. First letter = source-1 edge, second = source-2 edge (R=rising, F=falling). The driver accepts these tokens directly; brand adapters translate to vendor SCPI internally. |
-| `source_channel` | str | One of `CHAN1`, `CHAN2`, ..., `MATH`. The brand adapter accepts the same tokens. For dual-source kinds, this is the primary / source-1 channel. |
+| `source_channel` | str | `CHAN<n>` or `MATH<n>` (any n >= 1). The brand adapter turns it into its own token (e.g. Keysight `FUNCtion<n>` for `MATH<n>`). For dual-source kinds, this is the primary / source-1 channel. |
 | `source_channel_2` | str \| None | Required when `kind` is dual-source (`DELAY`/`PHASE` or any edge-locked variant); forbidden (must be `None`) otherwise. Same enum as `source_channel`. |
 
 **Returns** `None` on success. **Raises** as per §5.1.

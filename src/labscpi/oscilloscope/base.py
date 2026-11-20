@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from enum import Enum
 from typing import Any, Optional
 
@@ -388,9 +389,9 @@ class BaseAdapter:
         if t in m: return m[t]
         return t if passthrough else (_ for _ in ()).throw(NotSupportedError(f"unknown {family} vendor token: {t}"))
 
-    def set_channel_enabled(self, ch: int, on: bool) -> None:
-        """Show/hide an analog channel on screen."""
-        chan = self._chan(ch)
+    def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
+        """Show/hide a channel (an analog one, or math channel ``ch`` with ``math=True``) on screen."""
+        chan = self._chan(ch, math)
         for cmd in (f":{chan}:DISP {self._bstr(on)}",    # Keysight/Rigol
                     f":{chan}:STAT {self._bstr(on)}"):   # Rohde & Schwarz
             try:
@@ -400,9 +401,9 @@ class BaseAdapter:
                 continue
         raise NotSupportedError("Channel display enable not supported by this model")
 
-    def is_channel_enabled(self, ch: int) -> bool | None:
+    def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
         """Return True/False if query supported, else None."""
-        chan = self._chan(ch)
+        chan = self._chan(ch, math)
         for q in (f":{chan}:DISP?", f":{chan}:STAT?"):
             try:
                 return self._parse_bool(self.s.query(q))
@@ -422,22 +423,36 @@ class BaseAdapter:
         self.s.write(f":TIM:POS {sec}")
 
     # Vertical
-    def _chan(self, ch: int) -> str:
+    # A model's math-channel header (its `math=True` channel token); the number follows it.
+    # SINGLE_MATH: a model with one math channel, which its manual names bare (`MATH`, not
+    # `MATH1`); a higher number is still sent numbered, and the instrument answers.
+    MATH_TOKEN = "MATH"
+    SINGLE_MATH = False
+
+    def _chan(self, ch: int, math: bool = False) -> str:
+        """Channel ``ch``'s token: ``CHAN<ch>``, or this model's math channel ``ch`` when ``math``."""
         if ch < 1: raise RangeError("channels are 1-based")
-        return f"CHAN{ch}"
+        if not math:
+            return f"CHAN{ch}"
+        return self.MATH_TOKEN if ch == 1 and self.SINGLE_MATH else f"{self.MATH_TOKEN}{ch}"
 
-    def get_channel_scale(self, ch: int) -> float: 
-        return float(self.s.query(f":{self._chan(ch)}:SCAL?"))
+    def _source(self, src: str) -> str:
+        """A source as a procedure names it (``CHAN<n>``, ``MATH<n>``) -> this model's token; anything else as given."""
+        m = re.fullmatch(r"(CHAN|MATH)([1-9][0-9]*)", src)
+        return self._chan(int(m.group(2)), m.group(1) == "MATH") if m else src
 
-    def get_channel_offset(self, ch: int) -> float:
-        return float(self.s.query(f":{self._chan(ch)}:OFFS?"))
+    def get_channel_scale(self, ch: int, *, math: bool = False) -> float:
+        return float(self.s.query(f":{self._chan(ch, math)}:SCAL?"))
+
+    def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
+        return float(self.s.query(f":{self._chan(ch, math)}:OFFS?"))
 
 
-    def set_channel_scale(self, ch: int, v_per_div: float) -> None:
-        self.s.write(f":{self._chan(ch)}:SCAL {v_per_div}")
+    def set_channel_scale(self, ch: int, v_per_div: float, *, math: bool = False) -> None:
+        self.s.write(f":{self._chan(ch, math)}:SCAL {v_per_div}")
 
-    def set_channel_offset(self, ch: int, volts: float) -> None:
-        self.s.write(f":{self._chan(ch)}:OFFS {volts}")
+    def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
+        self.s.write(f":{self._chan(ch, math)}:OFFS {volts}")
 
     def set_channel_coupling(self, ch: int, mode: str) -> None:
         token = self._tok('coupling', mode, strict=False)
@@ -473,7 +488,7 @@ class BaseAdapter:
     def set_trigger(self, *, edge_src: str, level: float | None = None, slope: TriggerSlope | str | None = None) -> None:
         """Edge trigger on ``edge_src``. A ``level`` / ``slope`` left None is not written: the scope keeps its own."""
         self.s.write(":TRIG:MODE EDGE")
-        self.s.write(f":TRIG:EDGE:SOUR {edge_src}")
+        self.s.write(f":TRIG:EDGE:SOUR {self._source(edge_src)}")
         if level is not None:
             self.s.write(f"{self.TRIG_LEVEL_CMD} {level}")
         if slope is not None:
@@ -514,12 +529,12 @@ class BaseAdapter:
     def _math_ns(self, math: int | str) -> str:
         m = int(math)
         if m < 1: raise ValueError("math must be >= 1")
-        return f":MATH"  # noqa: F541 — verbatim port
+        return f":{self._chan(m, math=True)}"
 
     def set_math_source(self, math: int, slot: int, src: str) -> None:
         if slot not in (1, 2): raise ValueError("slot must be 1 or 2")
         ns = self._math_ns(math)
-        self.s.write(f"{ns}:SOUR{slot} {src}")
+        self.s.write(f"{ns}:SOUR{slot} {self._source(src)}")
 
     def set_math_operator(self, math: int, op: MathOperator | str = MathOperator.ADD) -> None:
         ns = self._math_ns(math)

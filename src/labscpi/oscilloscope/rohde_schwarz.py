@@ -5,6 +5,8 @@ vendor field; there are no R&S model adapters yet.
 """
 from __future__ import annotations
 
+import re
+
 from .base import BaseAdapter, BrandAdapter
 
 class RohdeSchwarzScope(BrandAdapter):
@@ -26,6 +28,15 @@ class RohdeSchwarzScope(BrandAdapter):
             "FR_PHASE": "PHASe", "FF_PHASE": "PHASe",
         },
     }
+
+    # Math channel n is CALCulate:MATH<n> (RTB2000/RTM3000/RTA4000 manuals, CALCulate:MATH<m>:SCALe /
+    # :STATe; there is no :OFFSet, the vertical position is :POSition in divisions) and MA<n> as a
+    # measure source (MEASurement<m>:SOURce).
+    MATH_TOKEN = "CALCulate:MATH"
+
+    def _source(self, src: str) -> str:
+        m = re.fullmatch(r"MATH([1-9][0-9]*)", src)
+        return f"MA{m.group(1)}" if m else super()._source(src)
 
     def screenshot_png(self) -> bytes:
         self.s.write(":HCOP:DEV:LANG PNG")

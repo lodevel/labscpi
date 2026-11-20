@@ -172,15 +172,17 @@ class Oscilloscope:
         self.timeout_ms = int(value)
 
     # ---- Thin façade → adapter ----
+    # A channel is its number, plus ``math=True`` for math channel <n>; each model spells both kinds.
+    # A source (measure, math operand, trigger) is named as the procedure names it, CHAN<n> or MATH<n>.
     @require_connected
-    def set_channel_enabled(self, ch: int, on: bool) -> None:
+    def set_channel_enabled(self, ch: int, on: bool, *, math: bool = False) -> None:
         assert self._adapter is not None
-        self._adapter.set_channel_enabled(ch, on)
+        self._adapter.set_channel_enabled(ch, on, math=math)
 
     @require_connected
-    def is_channel_enabled(self, ch: int) -> bool | None:
+    def is_channel_enabled(self, ch: int, *, math: bool = False) -> bool | None:
         assert self._adapter is not None
-        return self._adapter.is_channel_enabled(ch)
+        return self._adapter.is_channel_enabled(ch, math=math)
 
 
     @require_connected
@@ -192,14 +194,14 @@ class Oscilloscope:
 
 
     @require_connected
-    def get_channel_scale(self, ch: int) -> float: return self._adapter.get_channel_scale(ch)  # type: ignore
+    def get_channel_scale(self, ch: int, *, math: bool = False) -> float: return self._adapter.get_channel_scale(ch, math=math)  # type: ignore
     @require_connected
-    def get_channel_offset(self, ch: int) -> float: return self._adapter.get_channel_offset(ch)  # type: ignore
+    def get_channel_offset(self, ch: int, *, math: bool = False) -> float: return self._adapter.get_channel_offset(ch, math=math)  # type: ignore
 
     @require_connected
-    def set_channel_scale(self, ch: int, v_per_div: float) -> None: self._adapter.set_channel_scale(ch, v_per_div)  # type: ignore
+    def set_channel_scale(self, ch: int, v_per_div: float, *, math: bool = False) -> None: self._adapter.set_channel_scale(ch, v_per_div, math=math)  # type: ignore
     @require_connected
-    def set_channel_offset(self, ch: int, volts: float) -> None: self._adapter.set_channel_offset(ch, volts)  # type: ignore
+    def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None: self._adapter.set_channel_offset(ch, volts, math=math)  # type: ignore
     @require_connected
     def set_channel_coupling(self, ch: int, mode: str) -> None: self._adapter.set_channel_coupling(ch, mode)  # type: ignore
     @require_connected
@@ -267,11 +269,15 @@ class Oscilloscope:
 
     @require_connected
     def get_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> float:
-        return self._adapter.get_measure(kind, src, src2)
+        return self._adapter.get_measure(kind, *self._sources(src, src2))
     
     @require_connected
     def enable_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None):
-        self._adapter.enable_measure(kind, src, src2)
+        self._adapter.enable_measure(kind, *self._sources(src, src2))
+
+    def _sources(self, src: str, src2: str | None) -> tuple[str, str | None]:
+        """The model's tokens for a measure's sources (CHAN<n> / MATH<n>)."""
+        return self._adapter._source(src), None if src2 is None else self._adapter._source(src2)
 
     @require_connected
     def clear_measures(self) -> None:
@@ -287,7 +293,7 @@ class Oscilloscope:
 
     @require_connected
     def measure_stats(self, kind: Measure | str, src: str = "CHAN1") -> dict:
-        return self._adapter.measure_stats(kind, src)
+        return self._adapter.measure_stats(kind, self._adapter._source(src))
 
     @require_connected
     def screenshot_png(self) -> bytes:
@@ -498,12 +504,13 @@ class Oscilloscope:
         return round(x, max(0, 1 - e))  # two significant digits total
 
     # ---------- IO helpers ----------
-    def _safe_get(self, ch: int) -> Tuple[float, float]:
-        return float(self.get_channel_scale(ch)), float(self.get_channel_offset(ch))
+    def _safe_get(self, ch: int, math: bool = False) -> Tuple[float, float]:
+        return float(self.get_channel_scale(ch, math=math)), float(self.get_channel_offset(ch, math=math))
 
-    def _get_vextrema(self, ch: int) -> Tuple[float, float]:
-        vmax = float(self.get_measure(Measure.VMAX, src=f"CHAN{ch}"))
-        vmin = float(self.get_measure(Measure.VMIN, src=f"CHAN{ch}"))
+    def _get_vextrema(self, ch: int, math: bool = False) -> Tuple[float, float]:
+        src = f"{'MATH' if math else 'CHAN'}{ch}"
+        vmax = float(self.get_measure(Measure.VMAX, src=src))
+        vmin = float(self.get_measure(Measure.VMIN, src=src))
         return vmax, vmin
 
     # SCPI IEEE-488.2 "measurement not available" sentinel. Most scopes
@@ -527,12 +534,12 @@ class Oscilloscope:
         if abs(vmax) > 1e18 or abs(vmin) > 1e18: return False
         return True
 
-    def _set_scale_resilient(self, ch: int, vdiv_target: float) -> Tuple[float, float]:
+    def _set_scale_resilient(self, ch: int, vdiv_target: float, math: bool = False) -> Tuple[float, float]:
         try:
-            self.set_channel_scale(ch, vdiv_target)
+            self.set_channel_scale(ch, vdiv_target, math=math)
         except Exception:
             pass  # scope might still change scale or clamp offset
-        return self._safe_get(ch)
+        return self._safe_get(ch, math)
 
     def _settle_acquisition(self, *, min_s: float = 1.5) -> None:
         """Sleep long enough for the scope to complete at least two full
@@ -555,12 +562,12 @@ class Oscilloscope:
             tb = 0.0
         _t.sleep(max(min_s, 24.0 * tb))
 
-    def _try_set_offset(self, ch: int, volts: float) -> Tuple[bool, float]:
+    def _try_set_offset(self, ch: int, volts: float, math: bool = False) -> Tuple[bool, float]:
         try:
-            self.set_channel_offset(ch, volts)
-            return True, float(self.get_channel_offset(ch))
+            self.set_channel_offset(ch, volts, math=math)
+            return True, float(self.get_channel_offset(ch, math=math))
         except Exception:
-            return False, float(self.get_channel_offset(ch))  # readback anyway
+            return False, float(self.get_channel_offset(ch, math=math))  # readback anyway
 
     # ---------- fit check (80% window) ----------
     @staticmethod
@@ -570,7 +577,7 @@ class Oscilloscope:
         return (vmax - offs) <= lim + 1e-12 and (offs - vmin) <= lim + 1e-12
 
     # ---------- main ----------
-    def autoscale_channel(self, ch: int, *, max_iters: int = 20) -> Tuple[float, float]:
+    def autoscale_channel(self, ch: int, *, math: bool = False, max_iters: int = 20) -> Tuple[float, float]:
         """
         Human workflow:
         1) If out of screen, de-zoom until VMIN/VMAX both inside 80%.
@@ -602,10 +609,10 @@ class Oscilloscope:
         """
         # Ensure channel visible
         try:
-            if not self.is_channel_enabled(ch):
-                self.set_channel_enabled(ch, True)
+            if not self.is_channel_enabled(ch, math=math):
+                self.set_channel_enabled(ch, True, math=math)
         except Exception:
-            self.set_channel_enabled(ch, True)
+            self.set_channel_enabled(ch, True, math=math)
 
         # Save trigger sweep mode + run state so we can put the operator's
         # setup back exactly where we found it. Autoscale FORCES AUTO sweep
@@ -632,7 +639,7 @@ class Oscilloscope:
             pass
 
         try:
-            return self._autoscale_channel_body(ch, max_iters=max_iters)
+            return self._autoscale_channel_body(ch, math, max_iters=max_iters)
         finally:
             # Restore operator's pre-autoscale trigger setup. Each step
             # is independently guarded so a failed restore can't mask
@@ -644,20 +651,20 @@ class Oscilloscope:
                 try: self.set_trigger_sweep(entry_sweep)
                 except Exception: pass
 
-    def _autoscale_channel_body(self, ch: int, *, max_iters: int) -> Tuple[float, float]:
+    def _autoscale_channel_body(self, ch: int, math: bool, *, max_iters: int) -> Tuple[float, float]:
         """Pure autoscale algorithm — wrapped by :meth:`autoscale_channel`
         which handles the operator-visible trigger sweep / run-state
         save+restore so this body can focus on the vdiv/offset hunt.
         Always called with the scope already in AUTO + RUN."""
         # Snapshot entry state — restored on failure so the operator never
         # ends up with a worse scope than they started with.
-        entry_vdiv, entry_offs = self._safe_get(ch)
+        entry_vdiv, entry_offs = self._safe_get(ch, math)
         vdiv, offs = entry_vdiv, entry_offs
 
         # Neutralize Rigol-style "offset auto-grows with vdiv" by zeroing
         # the offset before starting the zoom-out search. The original
         # value is in (entry_vdiv, entry_offs) for restoration.
-        zero_ok, offs_after_zero = self._try_set_offset(ch, 0.0)
+        zero_ok, offs_after_zero = self._try_set_offset(ch, 0.0, math)
         if zero_ok:
             offs = offs_after_zero
 
@@ -674,7 +681,7 @@ class Oscilloscope:
         # reads until the right scale is reached, then a valid extrema
         # appears and the loop drops into the fit check).
         for _ in range(max_iters):
-            vmax, vmin = self._get_vextrema(ch)
+            vmax, vmin = self._get_vextrema(ch, math)
             need_zoom_out = (
                 self._is_no_measurement(vmax, vmin) or
                 not self._extrema_ok(vmax, vmin) or
@@ -685,29 +692,29 @@ class Oscilloscope:
 
             cand = self._snap125_up(max(vdiv * 1.5, vdiv * 2.0))
             prev = vdiv
-            vdiv, offs = self._set_scale_resilient(ch, cand)
+            vdiv, offs = self._set_scale_resilient(ch, cand, math)
             # Re-zero offset to counter Rigol's vdiv-coupled auto-clamp.
             # `_try_set_offset` already returns the readback — reuse it
             # instead of a second `_safe_get(ch)[1]` SCPI round-trip.
-            _ok, offs = self._try_set_offset(ch, 0.0)
+            _ok, offs = self._try_set_offset(ch, 0.0, math)
             # Wait one sweep so the next VMAX/VMIN reads a settled trace.
             self._settle_acquisition()
             if abs(vdiv - prev) <= max(1e-12, 1e-6 * prev):
                 # Scope clamped — exhausted the 1-2-5 ladder without
                 # finding the signal. Restore entry state.
-                self._set_scale_resilient(ch, entry_vdiv)
-                self._try_set_offset(ch, entry_offs)
-                _v, _o = self._safe_get(ch)
+                self._set_scale_resilient(ch, entry_vdiv, math)
+                self._try_set_offset(ch, entry_offs, math)
+                _v, _o = self._safe_get(ch, math)
                 return float(_v), float(_o)
 
         # Re-measure after visibility phase
-        vmax, vmin = self._get_vextrema(ch)
+        vmax, vmin = self._get_vextrema(ch, math)
         if self._is_no_measurement(vmax, vmin) or not self._extrema_ok(vmax, vmin):
             # Still nothing usable — restore entry state, don't leave the
             # scope at the max zoom-out.
-            self._set_scale_resilient(ch, entry_vdiv)
-            self._try_set_offset(ch, entry_offs)
-            _v, _o = self._safe_get(ch)
+            self._set_scale_resilient(ch, entry_vdiv, math)
+            self._try_set_offset(ch, entry_offs, math)
+            _v, _o = self._safe_get(ch, math)
             return float(_v), float(_o)
 
         # ---- Phase B: center to mid (rounded). If refused, keep current and finish. ----
@@ -716,14 +723,14 @@ class Oscilloscope:
         # at the screen center, write the NEGATIVE of mid_req via the offset
         # setter.
         mid_req = self._round_sig2(0.5 * (vmax + vmin))
-        ok, offs_rb = self._try_set_offset(ch, -mid_req)
+        ok, offs_rb = self._try_set_offset(ch, -mid_req, math)
         if ok:
             offs = offs_rb  # raw SCPI value; screen center = -offs
 
         # If still not visible after centering, do one safety zoom-out and stop.
         if not self._fits_80(vmax, vmin, -offs, vdiv):
             prev = vdiv
-            vdiv, offs = self._set_scale_resilient(ch, self._snap125_up(vdiv * 1.5))
+            vdiv, offs = self._set_scale_resilient(ch, self._snap125_up(vdiv * 1.5), math)
             if abs(vdiv - prev) <= max(1e-12, 1e-6 * prev):
                 return vdiv, offs
             # no more centering here; goal is readability
@@ -735,17 +742,17 @@ class Oscilloscope:
             if cand_vdiv <= 0:
                 break
             prev = vdiv
-            vdiv, offs = self._set_scale_resilient(ch, cand_vdiv)
+            vdiv, offs = self._set_scale_resilient(ch, cand_vdiv, math)
             if abs(vdiv - prev) <= max(1e-12, 1e-6 * prev):
                 break  # hit min scale
 
             # Re-center at mid; if refused, revert and stop. Same sign flip
             # as Phase B — write -mid_req so the screen center sits at +mid_req.
-            ok, offs_rb = self._try_set_offset(ch, -mid_req)
+            ok, offs_rb = self._try_set_offset(ch, -mid_req, math)
             if ok: offs = offs_rb
 
             # Read fresh vmax/vmin at the new (tighter) scale.
-            vmax, vmin = self._get_vextrema(ch)
+            vmax, vmin = self._get_vextrema(ch, math)
 
             # Adaptive re-center: if the signal has drifted (e.g. AC coupling
             # cap finished settling between Phase B and now, or thermal/load
@@ -757,18 +764,18 @@ class Oscilloscope:
                 new_mid = self._round_sig2(0.5 * (vmax + vmin))
                 if abs(new_mid - mid_req) > 0.1 * vdiv:
                     mid_req = new_mid
-                    ok2, offs_rb2 = self._try_set_offset(ch, -mid_req)
+                    ok2, offs_rb2 = self._try_set_offset(ch, -mid_req, math)
                     if ok2:
                         offs = offs_rb2
                         self._settle_acquisition()
-                        vmax, vmin = self._get_vextrema(ch)
+                        vmax, vmin = self._get_vextrema(ch, math)
 
             # Check fit (screen-center = -offs, see Phase A comment).
             if not self._extrema_ok(vmax, vmin) or not self._fits_80(vmax, vmin, -offs, vdiv) or not ok:
                 # revert to last good and stop
-                self._set_scale_resilient(ch, best_vdiv)
-                _ok2, _ = self._try_set_offset(ch, best_offs)  # may be ignored if refused
-                return float(best_vdiv), float(self._safe_get(ch)[1])
+                self._set_scale_resilient(ch, best_vdiv, math)
+                _ok2, _ = self._try_set_offset(ch, best_offs, math)  # may be ignored if refused
+                return float(best_vdiv), float(self._safe_get(ch, math)[1])
 
             # Accept this tighter config and continue
             best_vdiv, best_offs = vdiv, offs
