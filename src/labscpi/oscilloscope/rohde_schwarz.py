@@ -53,12 +53,12 @@ class RohdeSchwarzScope(BrandAdapter):
     # offset (subtracted: a positive offset moves the trace down).
     def set_channel_offset(self, ch: int, volts: float, *, math: bool = False) -> None:
         if math:
-            volts = -volts / self.get_channel_scale(ch, math=True)
+            volts = -volts / self.get_channel_scale(ch, math=True) or 0.0
         super().set_channel_offset(ch, volts, math=math)
 
     def get_channel_offset(self, ch: int, *, math: bool = False) -> float:
         offset = super().get_channel_offset(ch, math=math)
-        return -offset * self.get_channel_scale(ch, math=True) if math else offset
+        return (-offset * self.get_channel_scale(ch, math=True) or 0.0) if math else offset
 
     # Trigger: the A trigger; its level is per input (TRIGger:A:LEVel<n>). A single acquisition
     # is done when ACQuire:STATe? reads COMPlete; *TRG forces a trigger.
@@ -87,8 +87,8 @@ class RohdeSchwarzScope(BrandAdapter):
     MEAS_PLACES = 8
 
     def _meas_place(self, kind: Measure | str, src: str, src2: str | None, *, set_up: bool = False) -> str:
-        kind_key, src, src2 = self._key(kind), self.source_token(src), src2 and self.source_token(src2)
-        key = (kind_key, src, src2)
+        kind_key, tok, tok2 = self._key(kind), self.source_token(src), src2 and self.source_token(src2)
+        key = (kind_key, tok, tok2)
         if key in self._meas_places and not set_up:
             return self._meas_places[key]
         place = self._meas_places.pop(key, None)
@@ -97,7 +97,7 @@ class RohdeSchwarzScope(BrandAdapter):
             self._meas_count += 1
             self._meas_places = {k: p for k, p in self._meas_places.items() if p != place}
         self.s.write(f"{place}:MAIN {self._meas_token(kind)}")
-        self.s.write(f"{place}:SOURce {src}" + (f",{src2}" if src2 else ""))
+        self.s.write(f"{place}:SOURce {tok}" + (f",{tok2}" if tok2 else ""))
         if kind_key.endswith("_DELAY"):
             edges = (self._tok('delay_edge', kind_key[0]), self._tok('delay_edge', kind_key[1]))
             self.s.write(f"{place}:DELay:SLOPe {edges[0]},{edges[1]}")

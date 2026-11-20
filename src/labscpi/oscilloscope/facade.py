@@ -579,7 +579,7 @@ class Oscilloscope:
           so the measurement engine reads from a settled trace rather
           than the in-flight acquisition.
 
-        Returns: (final_v_per_div, final_offset_volts)
+        Returns: (final_v_per_div, the voltage at the screen centre)
         """
         # Ensure channel visible
         try:
