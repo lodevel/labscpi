@@ -73,3 +73,13 @@ def test_a_resource_with_no_device_clear_is_reset_all_the_same():
     resource = _Scope()
     _connected(resource).reset()
     assert resource.log[:2] == ["*RST", "*OPC? waits 5000 ms"] and resource.log[-2] == "*OPC? waits 8000 ms"
+
+
+def test_a_scope_timeout_above_the_asked_wait_is_not_shortened():
+    resource = _ClearableScope()
+    sc = Oscilloscope("USB0::MOCK::INSTR", rm=MockResourceManager(resource), timeout_ms=15000)
+    sc.connect()
+    sc.initialize()
+    del resource.log[:]
+    sc.reset()
+    assert resource.log[-2] == "*OPC? waits 15000 ms" and resource.timeout == 15000

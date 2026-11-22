@@ -737,7 +737,7 @@ class BaseAdapter:
         operation it kept (the reset turns it off)."""
         self._math_mode = None
         # 1) device clear (ignore transport that lacks .clear)
-        r = self.s.resource         # the session has neither a device clear nor a timeout: its resource has
+        r = getattr(self.s, "resource", None)   # the session has neither a device clear nor a timeout: its resource has
         try:
             r.clear()               # pyvisa Resource.clear()
         except Exception:
@@ -751,7 +751,7 @@ class BaseAdapter:
         old = getattr(r, "timeout", None)
         try:
             if old is not None:
-                r.timeout = opc_timeout_ms
+                r.timeout = max(old, opc_timeout_ms)    # never shorter than the scope's own timeout
             _ = self.s.query("*OPC?")
         finally:
             if old is not None:

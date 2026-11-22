@@ -339,16 +339,16 @@ class BaseAdapter:
     def set_ovp(self, ch: int, volts: float, on: bool = True) -> None:
         self._sel(ch)
         self.s.write(f"SOUR:VOLT:PROT {volts}")
-        self.s.write(f"SOUR:VOLT:PROT:STAT {self._bstr(on)}")
+        self.s.write(f"SOUR:VOLT:PROT:STAT {'ON' if on else 'OFF'}")
 
     def set_ocp(self, ch: int, amps: float, on: bool = True) -> None:
         self._sel(ch)
         self.s.write(f"SOUR:CURR:PROT {amps}")
-        self.s.write(f"SOUR:CURR:PROT:STAT {self._bstr(on)}")
+        self.s.write(f"SOUR:CURR:PROT:STAT {'ON' if on else 'OFF'}")
 
     def sense_remote(self, ch: int, on: bool) -> None:
         self._sel(ch)
-        self.s.write(f"SENS:REM {self._bstr(on)}")
+        self.s.write(f"SENS:REM {'ON' if on else 'OFF'}")
 
     def tracking(self, mode: str) -> None:
         """Set tracking mode: 'INDEP', 'SERIES', or 'PARALLEL' if supported."""

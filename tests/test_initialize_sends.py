@@ -1,6 +1,6 @@
 """What initialize() sends, as docs/api says it: the identity query (with the session's usual
 error check), then the adapter's own start-up step (the EA remote lock). Nothing that changes
-the instrument's state: an output or an input that was ON stays ON. The EA and Rigol identities
+the instrument's state: the driver sends nothing that sets an output or an input. The EA and Rigol identities
 are in the shape the instruments really answer (the serials are made up)."""
 from __future__ import annotations
 
