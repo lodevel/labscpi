@@ -235,7 +235,7 @@ On `not self._connected`: raises `NotConnectedError`.
 
 The call is idempotent.
 
-After `initialize()` returns, the instrument is in the safe-default state listed row `scope`: channels declared in `equipment[id].channels` enabled at default coupling, no measurements armed.
+`initialize()` sends only `*IDN?` (with the session's usual `SYST:ERR?` check) and does NOT change the instrument's state: channels, coupling, timebase, trigger and measurements are as they were before the call. The scope adapters have no start-up step.
 
 ### 4.3 `close()`
 

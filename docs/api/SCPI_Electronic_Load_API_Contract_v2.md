@@ -194,13 +194,13 @@ When `defer_init_io=False`, `connect()` additionally calls `initialize()` before
 def initialize(self) -> None: ...
 ```
 
-Issues `*IDN?`, parses the identity string, picks the appropriate brand adapter (EA-EL, Chroma, Keysight EL, etc.), and binds it to `self._adapter`. Calls `self._adapter.startup()` to apply the brand-specific safe-default state (mode `CC`, current setpoint `0`, input OFF — row `eload`).
+Issues `*IDN?`, picks the adapter for the instrument's brand and model (EA Elektro-Automatik with its EL 9000 series model; any other instrument gets the generic SCPI adapter), and binds it to `self._adapter`. Then calls `self._adapter.startup()`, the adapter's own start-up step: the generic adapter does nothing; the EA adapters take remote control (`SYST:LOCK 1`, released by `close()` with `SYST:LOCK 0`), and the EL 9000 one first stops waiting on `*OPC?` after each write.
 
 On `not self._connected`: raises `NotConnectedError`.
 
 The call is idempotent.
 
-After `initialize()` returns, the instrument is in the safe-default state listed: mode CC, current 0, input OFF.
+`initialize()` does NOT change the instrument's state: the mode, the setpoints and the input are as they were before the call (an input that was ON stays ON).
 
 ### 4.3 `close()`
 

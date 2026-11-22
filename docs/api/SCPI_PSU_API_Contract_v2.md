@@ -199,13 +199,13 @@ When `defer_init_io=False`, `connect()` additionally calls `initialize()` before
 def initialize(self) -> None: ...
 ```
 
-Issues `*IDN?`, parses the identity string into `(vendor, model, serial, firmware)`, picks the appropriate brand adapter (Rigol DP800, Keysight E36*, etc.), and binds it to `self._adapter`. Calls `self._adapter.startup()` to apply the brand-specific safe-default state (output OFF, voltage 0, current limit at the adapter's default).
+Issues `*IDN?`, parses the identity string into `(vendor, model, serial, firmware)`, picks the adapter for the instrument's brand and model (Rigol, Rohde&Schwarz, Aim-TTi with its CPX400DP and CPX200DP models, EA Elektro-Automatik with its PS 9080 model; any other instrument gets the generic SCPI adapter), and binds it to `self._adapter`. Then calls `self._adapter.startup()`, the adapter's own start-up step: most adapters do nothing; the EA 9080 adapter stops waiting on `*OPC?` after each write and takes remote control (`SYST:LOCK ON`, released by `close()` with `SYST:LOCK OFF`); the two CPX adapters switch the `SYST:ERR?` check off.
 
 On `not self._connected`: raises `NotConnectedError` (defined in `labscpi.psu_scpi` as a subclass of `ScopeError` for parallel structure with the scope class — naming is historical; the runtime semantics are the same regardless of subclass tree).
 
 The call is idempotent: `initialize()` on an already-initialized instance returns immediately. The brand-adapter binding is permanent for the session.
 
-After `initialize()` returns, the instrument is in the safe-default state listed row `psu`: output OFF, voltage 0, current limit at adapter default.
+`initialize()` does NOT change the instrument's state: the output, the voltage and the current limit are as they were before the call (an output that was ON stays ON).
 
 ### 4.3 `close()`
 
