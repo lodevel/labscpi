@@ -23,6 +23,7 @@ class _Session:
 
     def __init__(self, answers=None):
         self.sent, self.answers = [], answers or {}
+        self.resource = None    # no instrument behind it: a reset has nothing to clear, no timeout to stretch
 
     def write(self, cmd):
         self.sent.append(cmd)

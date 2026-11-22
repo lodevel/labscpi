@@ -737,8 +737,9 @@ class BaseAdapter:
         operation it kept (the reset turns it off)."""
         self._math_mode = None
         # 1) device clear (ignore transport that lacks .clear)
+        r = self.s.resource         # the session has neither a device clear nor a timeout: its resource has
         try:
-            self.s.clear()          # pyvisa Resource.clear()
+            r.clear()               # pyvisa Resource.clear()
         except Exception:
             pass
 
@@ -747,14 +748,14 @@ class BaseAdapter:
         self.s.write("*CLS")
 
         # 3) probe readiness
-        old = getattr(self.s, "timeout", None)
+        old = getattr(r, "timeout", None)
         try:
             if old is not None:
-                self.s.timeout = opc_timeout_ms
+                r.timeout = opc_timeout_ms
             _ = self.s.query("*OPC?")
         finally:
             if old is not None:
-                self.s.timeout = old
+                r.timeout = old
 
         # 4) optional: read one error to drain queue
         try:
