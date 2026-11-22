@@ -25,3 +25,30 @@ def test_a_supply_says_whether_it_is_connected():
     assert psu.is_connected is True
     psu.close()
     assert psu.is_connected is False
+
+
+class _Sent:
+    def __init__(self):
+        self.sent = []
+
+    def write(self, cmd):
+        self.sent.append(cmd)
+
+
+class _OneZero(psu_scpi.BaseAdapter):
+    """An adapter of one's own whose ON / OFF helper says 1 / 0."""
+
+    @staticmethod
+    def _bstr(on):
+        return "1" if on else "0"
+
+
+def test_the_protections_and_remote_sense_write_on_and_off_themselves():
+    """As the copies that were live did: an adapter that redefines the ON / OFF helper changes nothing here."""
+    session = _Sent()
+    adapter = _OneZero(session, "X,Y,1,1")
+    adapter.set_ovp(1, 30.0, on=False)
+    adapter.set_ocp(1, 2.0)
+    adapter.sense_remote(1, True)
+    assert [cmd for cmd in session.sent if "STAT" in cmd or "SENS" in cmd] == [
+        "SOUR:VOLT:PROT:STAT OFF", "SOUR:CURR:PROT:STAT ON", "SENS:REM ON"]

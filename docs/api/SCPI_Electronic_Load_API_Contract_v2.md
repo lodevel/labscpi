@@ -200,7 +200,7 @@ On `not self._connected`: raises `NotConnectedError`.
 
 The call is idempotent.
 
-`initialize()` does NOT change the instrument's state: the mode, the setpoints and the input are not set by the call: the driver sends nothing that sets them (it does not switch an input OFF).
+`initialize()` does NOT set the mode, the setpoints or the input: the driver sends nothing that sets them (it does not switch an input OFF).
 
 ### 4.3 `close()`
 

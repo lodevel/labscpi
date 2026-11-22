@@ -205,7 +205,7 @@ On `not self._connected`: raises `NotConnectedError` (defined in `labscpi.psu_sc
 
 The call is idempotent: `initialize()` on an already-initialized instance returns immediately. The brand-adapter binding is permanent for the session.
 
-`initialize()` does NOT change the instrument's state: the output, the voltage and the current limit are not set by the call: the driver sends nothing that sets them (it does not switch an output OFF).
+`initialize()` does NOT set the output, the voltage or the current limit: the driver sends nothing that sets them (it does not switch an output OFF).
 
 ### 4.3 `close()`
 
