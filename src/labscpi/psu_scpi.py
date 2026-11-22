@@ -246,6 +246,15 @@ class BaseAdapter:
                 continue
         return None
 
+    def _check_ch_out_state(self, ch: int, on: bool) -> None:
+        """Read the output state back and raise if it is not the one just set; the message names the
+        instrument by the brand and model of its identity. No answer to the read-back: carry on."""
+        st = self._get_ch_out_state(ch)
+        if st is not None and st != on:
+            info = _parse_idn(self.idn)
+            name = " ".join(p for p in (info["vendor"], info["model"]) if p) or self.brand
+            raise SCPIError(f"{name}: output {ch} did not switch {self._bstr(on)} (state read back)")
+
     # --- channel handling ---
     def _sel(self, ch: int) -> None:
         if ch < 1:
@@ -301,9 +310,7 @@ class BaseAdapter:
             # Some require channel-qualified output
             self.s.write(f"OUTP CH{ch},{self._bstr(on)}")
         # Verify state when possible
-        st = self._get_ch_out_state(ch)
-        if st is not None and st != on:
-            raise SCPIError("Per-channel output state did not match requested value")
+        self._check_ch_out_state(ch, on)
 
 
     def measure_voltage(self, ch: int) -> float:
@@ -410,9 +417,7 @@ class RigolAdapter(BrandAdapter):
         except Exception:
             # Explicit form
             self.s.write(f"OUTP CH{ch},{self._bstr(on)}")
-        st = self._get_ch_out_state(ch)
-        if st is not None and st != on:
-            raise SCPIError("Rigol per-channel output verification failed")
+        self._check_ch_out_state(ch, on)
 
 
 
@@ -478,9 +483,7 @@ class TTICPX400DPAdapter(AimTTiAdapter):
         self._sel(ch)  # Validate channel only
         self.s.write(f"OP{ch} {1 if on else 0}")
         # Verify state
-        st = self._get_ch_out_state(ch)
-        if st is not None and st != on:
-            raise SCPIError("Per-channel output state did not match requested value")
+        self._check_ch_out_state(ch, on)
 
     def _get_ch_out_state(self, ch: int) -> Optional[bool]:
         # Query with OP{ch}? returns 1 or 0
@@ -556,9 +559,7 @@ class TTICPX200DPAdapter(AimTTiAdapter):
         self._sel(ch)  # Validate channel only
         self.s.write(f"OP{ch} {1 if on else 0}")
         # Verify state
-        st = self._get_ch_out_state(ch)
-        if st is not None and st != on:
-            raise SCPIError("Per-channel output state did not match requested value")
+        self._check_ch_out_state(ch, on)
 
     def _get_ch_out_state(self, ch: int) -> Optional[bool]:
         # Query with OP{ch}? returns 1 or 0
@@ -689,9 +690,7 @@ class EA9080Adapter(EAAdapter):
         except Exception:
             # Explicit form
             self.s.write(f"OUTP {self._bstr(on)}")
-        st = self._get_ch_out_state(ch)
-        if st is not None and st != on:
-            raise SCPIError("Rigol per-channel output verification failed")
+        self._check_ch_out_state(ch, on)
 
 
 
