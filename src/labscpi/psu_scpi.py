@@ -373,67 +373,38 @@ class BaseAdapter:
 
 class BrandAdapter(BaseAdapter):
 
-    """Brand-level adapter with model registry and selection."""
+    """A brand's general adapter: its ``matches`` knows the vendor field, ``register_model`` lists its model adapters."""
     _models: list[type["BrandAdapter"]] = []
     brand: str | None = None
-    vendor_aliases: tuple[str, ...] = ()   # <── new
 
 
     @classmethod
-    def register_model(cls, model_cls): cls._models.append(model_cls); return model_cls
-
-    @classmethod
-    def select(cls, idn: str) -> type["BrandAdapter"]:
-        u = idn.upper()
-        for m in cls._models:
-            pats = getattr(m, "MODEL_PATTERNS", ())
-            if pats and any(rx.search(u) for rx in pats): return m
-        for m in cls._models:
-            if getattr(m, "matches", lambda _idn: False)(idn): return m
-        return cls
-
-    @classmethod
-    def matches(cls, idn: str) -> bool:
-        if cls is BrandAdapter: return False
-        u = idn.upper()
-        aliases = [cls.brand or ""] + list(cls.vendor_aliases)
-        return any(a.upper() in u for a in aliases if a)
+    def register_model(cls, model_cls): cls._models = [*cls._models, model_cls]; return model_cls
 
 
 
 def pick_adapter(idn: str) -> type[BaseAdapter]:
-    """Prefer model subclasses. Then fall back to brand.select(idn)."""
-    # Collect all concrete subclasses of BrandAdapter
-    candidates: list[type[BrandAdapter]] = []
-    for obj in globals().values():
-        if isinstance(obj, type):
-            try:
-                if issubclass(obj, BrandAdapter) and obj is not BrandAdapter:
-                    candidates.append(obj)  # type: ignore
-            except Exception:
-                pass
+    """Select the adapter class for an ``*IDN?`` string.
 
-    # Sort: most specific first (deeper MRO), then by name for stability
-    candidates.sort(key=lambda c: (-len(c.mro()), c.__name__))
-
-    # First try direct matches on the most specific classes (models first)
-    for Cls in candidates:
-        try:
-            if hasattr(Cls, "matches") and Cls.matches(idn):  # type: ignore
-                # If Cls is a model, this returns the model itself; if it's a brand, fallback to select()
-                chosen = getattr(Cls, "select", lambda _idn: Cls)(idn)  # type: ignore
-                return chosen  # type: ignore
-        except Exception:
-            continue
-
+    Two stages, as in the oscilloscope package: the brand is decided on the
+    vendor field (the first comma field); then only that brand's registered
+    model adapters are tested, on the model field (the second). No model
+    hit: the brand's adapter. No brand: the generic one.
+    """
+    fields = idn.split(",")
+    model_field = fields[1] if len(fields) > 1 else ""
+    for brand in BrandAdapter.__subclasses__():
+        if brand.matches(fields[0]):
+            for model in brand._models:
+                if any(rx.search(model_field) for rx in model.MODEL_PATTERNS):
+                    return model
+            return brand
     return BaseAdapter
-
 
 
 
 class RigolAdapter(BrandAdapter):
     brand = "RIGOL"
-    vendor_aliases = ("RIGOL TECHNOLOGIES",)
 
     @staticmethod
     def matches(idn: str) -> bool:
@@ -466,7 +437,6 @@ class RigolAdapter(BrandAdapter):
 
 class RohdeSchwarzAdapter(BrandAdapter):
     brand = "Rohde&Schwarz"
-    vendor_aliases = ("R&S","R\u0026S","ROHDE")
 
     @staticmethod
     def matches(idn: str) -> bool:
@@ -482,12 +452,34 @@ class RohdeSchwarzAdapter(BrandAdapter):
             super().output(ch, on)
 
 
-@BrandAdapter.register_model
-class TTICPX400DPAdapter(BrandAdapter):
+class AimTTiAdapter(BrandAdapter):
+    brand = "Aim-TTi"
+
+    @staticmethod
+    def matches(idn: str) -> bool:
+        u = idn.upper()
+        return ("AIM-TTI" in u) or ("TTI" in u) or ("THURLBY" in u) or ("TTi" in idn)
+
+    def _sel(self, ch: int) -> None:
+        # Many Aim-TTi supplies are single-output; multi-output models may use INST:NSEL
+        try:
+            self.s.write(f"INST:NSEL {ch}")
+        except Exception:
+            if ch != 1:
+                raise NotSupportedError("This Aim-TTi model may not support multi-channel selection")
+
+    def output(self, ch: int, on: bool) -> None:
+        # Some models use OUTP n,ON
+        try:
+            self.s.write(f"OUTP {ch},{'ON' if on else 'OFF'}")
+        except Exception:
+            super().output(ch, on)
+
+
+@AimTTiAdapter.register_model
+class TTICPX400DPAdapter(AimTTiAdapter):
     """TTI CPX200DP model-specific adapter using simplified command set."""
     MODEL_PATTERNS = (re.compile(r"CPX400DP", re.I),)
-    brand = "Aim-TTi"
-    vendor_aliases = ("TTI", "Aim")
 
     def startup(self) -> None:
         """Disable error checking - CPX400DP doesn't support SYST:ERR?"""
@@ -562,12 +554,10 @@ class TTICPX400DPAdapter(BrandAdapter):
         return _parse_number(resp.rstrip('Aa'))
 
 
-@BrandAdapter.register_model
-class TTICPX200DPAdapter(BrandAdapter):
+@AimTTiAdapter.register_model
+class TTICPX200DPAdapter(AimTTiAdapter):
     """TTI CPX200DP model-specific adapter using simplified command set."""
     MODEL_PATTERNS = (re.compile(r"CPX200DP", re.I),)
-    brand = "Aim-TTi"
-    vendor_aliases = ("TTI", "Aim")
 
     def startup(self) -> None:
         """Disable error checking - CPX200DP doesn't support SYST:ERR?"""
@@ -642,34 +632,8 @@ class TTICPX200DPAdapter(BrandAdapter):
         return _parse_number(resp.rstrip('Aa'))
 
 
-class AimTTiAdapter(BrandAdapter):
-    brand = "Aim-TTi"
-    vendor_aliases = ("TTI","Aim")
-
-    @staticmethod
-    def matches(idn: str) -> bool:
-        u = idn.upper()
-        return ("AIM-TTI" in u) or ("TTI" in u) or ("THURLBY" in u) or ("TTi" in idn)
-
-    def _sel(self, ch: int) -> None:
-        # Many Aim-TTi supplies are single-output; multi-output models may use INST:NSEL
-        try:
-            self.s.write(f"INST:NSEL {ch}")
-        except Exception:
-            if ch != 1:
-                raise NotSupportedError("This Aim-TTi model may not support multi-channel selection")
-
-    def output(self, ch: int, on: bool) -> None:
-        # Some models use OUTP n,ON
-        try:
-            self.s.write(f"OUTP {ch},{'ON' if on else 'OFF'}")
-        except Exception:
-            super().output(ch, on)
-
-
 class EAAdapter(BrandAdapter):
     brand = "EA Elektro-Automatik"
-    vendor_aliases = ("ELEKTRO-AUTOMATIK", "EA-PS", "EA ")
 
     @staticmethod
     def matches(idn: str) -> bool:
@@ -690,7 +654,7 @@ class EAAdapter(BrandAdapter):
 @EAAdapter.register_model
 class EA9080Adapter(EAAdapter):
     """Elektro-Automatik PSU model 9080 specifics."""
-    MODEL_PATTERNS = (re.compile(r",9080", re.I),)
+    MODEL_PATTERNS = (re.compile(r"9080", re.I),)
     
 
     def startup(self) -> None:

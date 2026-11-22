@@ -164,42 +164,25 @@ class BaseAdapter:
 class BrandAdapter(BaseAdapter):
     _models: list[type["BrandAdapter"]] = []
     brand: str | None = None
-    vendor_aliases: tuple[str, ...] = ()
     @classmethod
-    def register_model(cls, model_cls): cls._models.append(model_cls); return model_cls
-    @classmethod
-    def select(cls, idn: str) -> type["BrandAdapter"]:
-        u = idn.upper()
-        for m in cls._models:
-            pats = getattr(m, "MODEL_PATTERNS", ())
-            if pats and any(rx.search(u) for rx in pats): return m
-        for m in cls._models:
-            if getattr(m, "matches", lambda _idn: False)(idn): return m
-        return cls
-    @classmethod
-    def matches(cls, idn: str) -> bool:
-        if cls is BrandAdapter: return False
-        u = idn.upper()
-        aliases = [cls.brand or ""] + list(cls.vendor_aliases)
-        return any(a.upper() in u for a in aliases if a)
+    def register_model(cls, model_cls): cls._models = [*cls._models, model_cls]; return model_cls
 
 def pick_adapter(idn: str) -> type[BaseAdapter]:
-    candidates: list[type[BrandAdapter]] = []
-    for obj in globals().values():
-        if isinstance(obj, type):
-            try:
-                if issubclass(obj, BrandAdapter) and obj is not BrandAdapter:
-                    candidates.append(obj)  # type: ignore
-            except Exception:
-                pass
-    candidates.sort(key=lambda c: (-len(c.mro()), c.__name__))
-    for Cls in candidates:
-        try:
-            if hasattr(Cls, "matches") and Cls.matches(idn):
-                chosen = getattr(Cls, "select", lambda _idn: Cls)(idn)
-                return chosen  # type: ignore
-        except Exception:
-            continue
+    """Select the adapter class for an ``*IDN?`` string.
+
+    Two stages, as in the oscilloscope package: the brand is decided on the
+    vendor field (the first comma field); then only that brand's registered
+    model adapters are tested, on the model field (the second). No model
+    hit: the brand's adapter. No brand: the generic one.
+    """
+    fields = idn.split(",")
+    model_field = fields[1] if len(fields) > 1 else ""
+    for brand in BrandAdapter.__subclasses__():
+        if brand.matches(fields[0]):
+            for model in brand._models:
+                if any(rx.search(model_field) for rx in model.MODEL_PATTERNS):
+                    return model
+            return brand
     return BaseAdapter
 
 # ---------------------------
@@ -207,7 +190,6 @@ def pick_adapter(idn: str) -> type[BaseAdapter]:
 # ---------------------------
 class EAAdapter(BrandAdapter):
     brand = "EA Elektro-Automatik"
-    vendor_aliases = ("ELEKTRO-AUTOMATIK", "EA-EL", "EA ")
     @staticmethod
     def matches(idn: str) -> bool:
         u = idn.upper()
@@ -245,7 +227,7 @@ class EAAdapter(BrandAdapter):
 
 @EAAdapter.register_model
 class EA_EL9000Adapter(EAAdapter):
-    MODEL_PATTERNS = (re.compile(r"EL9\d\d\d", re.I),)
+    MODEL_PATTERNS = (re.compile(r"EL\s*9\d\d\d", re.I),)
     def _sel(self, ch: int) -> None:
         if ch != 1: raise ChannelError("Single-channel electronic load")
 

@@ -15,8 +15,10 @@ Your instrument is missing, or one of its commands differs? Add an adapter and p
   that differs subclasses it and sets `MODEL_PATTERNS` (anchored regexes on the model field).
   The rules are at the top of `src/labscpi/oscilloscope/__init__.py`.
 - **Power supply or electronic load:** in `psu_scpi.py` or `eload_scpi.py`, a brand class
-  subclassing `BrandAdapter`, and model classes registered with `@<Brand>.register_model` and
-  their `MODEL_PATTERNS`.
+  subclassing `BrandAdapter` with its own `matches()` (it receives the vendor field of `*IDN?`),
+  and model classes subclassing it, registered with `@<Brand>.register_model`, whose
+  `MODEL_PATTERNS` are searched in the model field. A model adapter serves its own model only;
+  the brand class serves the brand's other models.
 - Override only what your instrument does differently; keep the methods and units of
   `docs/api/`.
 - Add your instrument's `*IDN?` reply to the selection tests (`tests/`) and run
