@@ -13,9 +13,7 @@ requires-python = ">=3.10"
 dependencies = [
   "PyVISA>=1.15",
   "PyVISA-py>=0.8",
-  "pyserial>=3.5",
-  "PyYAML>=6.0",
-  "iso8601>=2.0"
+  "pyserial>=3.5"
 ]
 
 [project.urls]
