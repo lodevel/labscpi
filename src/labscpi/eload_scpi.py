@@ -145,12 +145,13 @@ class BaseAdapter:
             self.s.write(f"INP {self._bstr(on)}")
         except Exception:
             self.s.write(f"LOAD:STAT {self._bstr(on)}")
-        # optional verify
+        # optional verify: a load that does not answer INP? carries on, one that answers the other state raises
         try:
-            st = self.s.query("INP?"); ok = self._parse_bool(st)
-            if ok != on: raise SCPIError("Input state mismatch")
+            st = self.s.query("INP?").strip().upper()
         except Exception:
-            pass
+            return
+        if st in (("0", "OFF", "FALSE") if on else ("1", "ON", "TRUE")):
+            raise SCPIError(f"Input state mismatch (asked {self._bstr(on)}, the load answers {st})")
 
     def get_current(self, ch: int) -> float:
         self._sel(ch); return _parse_number(self.s.query("MEAS:CURR?"))
