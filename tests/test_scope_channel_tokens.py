@@ -11,8 +11,9 @@ from contextlib import nullcontext
 import pytest
 
 from labscpi import Oscilloscope
-from labscpi.oscilloscope.base import _ADAPTERS, BaseAdapter
+from labscpi.oscilloscope.base import _ADAPTERS, BaseAdapter, ChannelUnit, NotSupportedError
 from labscpi.oscilloscope.keysight import KeysightScope, KeysightSingleMath
+from labscpi.oscilloscope.mocks import MockResourceManager, MockScopeResource
 from labscpi.oscilloscope.rigol import RigolDS1000Z, RigolMSO2k4k, RigolScope
 from labscpi.oscilloscope.rohde_schwarz import RohdeSchwarzScope
 
@@ -381,3 +382,42 @@ def test_an_offset_is_the_voltage_at_the_centre_of_the_screen_on_every_scope(cls
     assert a.get_channel_offset(1) == 1.0
     a.set_channel_offset(1, 0.0)
     assert a.s.sent[-1] == ":CHAN1:OFFS 0.0"                # a zero is never sent as -0.0
+
+
+@pytest.mark.parametrize("cls", list(MATH))
+@pytest.mark.parametrize("unit, word", [
+    ("V", "VOLT"), ("A", "AMP"), ("v", "VOLT"), ("a", "AMP"),                   # the letter, as a procedure writes it
+    ("VOLT", "VOLT"), ("amp", "AMP"), (ChannelUnit.VOLT, "VOLT"), (ChannelUnit.AMP, "AMP"),
+])
+def test_a_channels_unit_is_set_by_its_letter_or_by_its_name(cls, unit, word):
+    a = _adapter(cls)
+    a.set_channel_units(2, unit)
+    assert a.s.sent == [f":CHAN2:UNITs {word}"]
+
+
+@pytest.mark.parametrize("cls", list(MATH))
+def test_a_channels_unit_reads_back_as_before_and_an_unknown_one_is_refused_unsent(cls):
+    a = cls(_Session({":CHAN1:UNITs?": "AMP\n"}), "IDN")
+    assert a.REV_TOKEN_MAP["channel_unit"] == {"VOLT": "VOLT", "AMP": "AMP"}    # the letters are no reply words
+    assert a.get_channel_units(1) == "AMP"
+    assert cls(_Session({":CHAN1:UNITs?": "A\n"}), "IDN").get_channel_units(1) == "A"   # an unknown reply, as it came
+    a.s.sent.clear()
+    for unknown in ("W", "WATT", ""):
+        with pytest.raises(NotSupportedError, match="unknown channel_unit token"):
+            a.set_channel_units(1, unknown)
+    assert a.s.sent == []
+
+
+def test_the_units_letter_reaches_an_mso5204_as_generated_code_calls_it():
+    class _Recording(MockScopeResource):
+        def write(self, cmd):
+            self.sent = [*getattr(self, "sent", []), cmd]
+            super().write(cmd)
+    resource = _Recording("RIGOL TECHNOLOGIES,MSO5204,MS5A000000001,00.01.03.02.02")
+    sc = Oscilloscope("USB0::MOCK::INSTR", rm=MockResourceManager(resource))
+    sc.connect()
+    sc.initialize()
+    assert type(sc._adapter) is RigolScope
+    sc.set_channel_units(1, unit="A")
+    sc.set_channel_units(2, unit="V")
+    assert resource.sent == [":CHAN1:UNITs AMP", ":CHAN2:UNITs VOLT"]

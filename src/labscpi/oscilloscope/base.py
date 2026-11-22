@@ -489,8 +489,11 @@ class BaseAdapter:
         self.s.write(f":{self._chan(ch)}:COUP {token}")
 
 
+    UNIT_LETTERS = {"V": "VOLT", "A": "AMP"}    # a unit's letter, as a procedure writes it
+
     def set_channel_units(self, ch: int, unit: ChannelUnit | str) -> None:
-        token = self._tok('channel_unit', unit)
+        key = self._key(unit)
+        token = self._tok('channel_unit', self.UNIT_LETTERS.get(key, key))
         self.s.write(f":{self._chan(ch)}:UNITs {token}")
 
     def get_channel_units(self, ch: int) -> ChannelUnit | str:
