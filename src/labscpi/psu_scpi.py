@@ -348,25 +348,6 @@ class BaseAdapter:
         self.s.write(f"OUTP:TRAC {mode}")
 
 
-    # --- optional features (best-effort) ---
-    def set_ovp(self, ch: int, volts: float, on: bool = True) -> None:
-        self._sel(ch)
-        self.s.write(f"SOUR:VOLT:PROT {volts}")
-        self.s.write(f"SOUR:VOLT:PROT:STAT {'ON' if on else 'OFF'}")
-
-    def set_ocp(self, ch: int, amps: float, on: bool = True) -> None:
-        self._sel(ch)
-        self.s.write(f"SOUR:CURR:PROT {amps}")
-        self.s.write(f"SOUR:CURR:PROT:STAT {'ON' if on else 'OFF'}")
-
-    def sense_remote(self, ch: int, on: bool) -> None:
-        self._sel(ch)
-        self.s.write(f"SENS:REM {'ON' if on else 'OFF'}")
-
-    def tracking(self, mode: str) -> None:
-        """Set tracking mode: 'INDEP', 'SERIES', or 'PARALLEL' if supported."""
-        self.s.write(f"OUTP:TRAC {mode}")
-
 
 
 
@@ -870,46 +851,6 @@ class PowerSupply:
     def set_max_current(self, channel: int) -> None:
         assert self._adapter is not None
         self._adapter.set_max_current(channel)
-
-    @require_connected
-    def output(self, channel: int, on: bool) -> None:
-        assert self._adapter is not None
-        self._adapter.output(channel, on)
-
-    @require_connected
-    def output_all(self, on: bool) -> None:
-        assert self._adapter is not None
-        try:
-            self._adapter.output_all(on)
-        except Exception:
-            # Fallback: select each of the first few channels and toggle. This is a best-effort.
-            for ch in range(1, 5):
-                try:
-                    self._adapter.output(ch, on)
-                except Exception:
-                    break
-
-    @require_connected
-    def is_connected(self) -> bool:
-        return self._connected
-
-    # ----- config/runtime -----
-    @require_connected
-    def set_timeout(self, timeout_ms: int) -> None:
-        self.timeout_ms = int(timeout_ms)
-        assert self._resource is not None
-        self._resource.timeout = self.timeout_ms
-
-    # ----- core API -----
-    @require_connected
-    def set_voltage(self, channel: int, volts: float) -> None:
-        assert self._adapter is not None
-        self._adapter.set_voltage(channel, volts)
-
-    @require_connected
-    def set_current(self, channel: int, amps: float) -> None:
-        assert self._adapter is not None
-        self._adapter.set_current(channel, amps)
 
     @require_connected
     def output(self, channel: int, on: bool) -> None:
