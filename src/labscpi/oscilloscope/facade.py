@@ -391,6 +391,22 @@ class Oscilloscope:
             )
 
     @require_connected
+    def acquire(self, timeout_ms: int = 10000, force_on_timeout: bool = False) -> bool:
+        """`scope.acquire` in one call: wait for the armed single acquisition; True when a trigger was forced.
+
+        Not forcing: `wait_acquisition_complete` (a timeout raises its `RuntimeError`). Forcing: only
+        the timeout of `wait_for_single_acq_complete` forces a trigger, then `wait_acquisition_complete`.
+        """
+        if not force_on_timeout:
+            self.wait_acquisition_complete(timeout_ms=timeout_ms)
+            return False
+        if self.wait_for_single_acq_complete(timeout_ms=timeout_ms):
+            return False
+        self.force_trigger()
+        self.wait_acquisition_complete(timeout_ms=timeout_ms)
+        return True
+
+    @require_connected
     def force_acquisition_stop(self) -> None:
         """v2 spec wrapper: alias for `stop()`; force-end an in-progress acquisition."""
         self.stop()

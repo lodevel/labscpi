@@ -92,6 +92,7 @@ The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.0 — its de
 | `single` | `() -> None` | Arm a single acquisition. Maps `scope.arm`. |
 | `wait_acquisition_complete` | `(timeout_ms: int = 10000) -> None` | Block until the armed single acquisition has triggered; raise `RuntimeError` on timeout. Maps `scope.acquire` (no forcing), and the wait after the forced trigger. |
 | `wait_for_single_acq_complete` | `(timeout_ms: int = 10000) -> bool` | The same wait, answering `False` on timeout instead of raising. Maps `scope.acquire` with `force_on_timeout: "yes"`: `False` logs the forced trigger, then `force_trigger()` and `wait_acquisition_complete(...)`. |
+| `acquire` | `(timeout_ms: int = 10000, force_on_timeout: bool = False) -> bool` | `scope.acquire` in one call: the calls above without the log line, answering `True` when a trigger was forced (§5.3). Not emitted by today's generated code. |
 | `enable_measurement` | `(ref: int \| str, kind: str \| Measure, source_channel: str, source_channel_2: str \| None = None) -> None` | Arm a measurement (kind, channel[, channel_2]) under a `{ref}` slot. Maps the first call of `scope.measure`. `source_channel_2` carries the second channel of the dual-source (edge-locked delay/phase) kinds. |
 | `read_measurement` | `(ref: int \| str) -> float` | Read the value for the previously-enabled `{ref}`. Maps the second call of `scope.measure`. |
 | `save_screenshot` | `(filename: str, label: str \| None = None) -> None` | Capture a screenshot and write it to `filename` (relative to cwd). Maps `scope.screenshot`. |
@@ -336,10 +337,11 @@ Block until the most recently armed single acquisition has triggered. Checks the
 
 **Underlying labscpi.** The labscpi class exposes `wait_for_single_acq_complete(timeout_ms=10000) -> bool` (§5.3). The wrapper turns its `False` return into the `RuntimeError` raise.
 
-### 5.3 `wait_for_single_acq_complete` and `force_acquisition_stop`
+### 5.3 `wait_for_single_acq_complete`, `acquire` and `force_acquisition_stop`
 
 ```python
 def wait_for_single_acq_complete(self, timeout_ms: int = 10000) -> bool: ...
+def acquire(self, timeout_ms: int = 10000, force_on_timeout: bool = False) -> bool: ...
 def force_acquisition_stop(self) -> None: ...
 ```
 
@@ -354,6 +356,8 @@ def force_acquisition_stop(self) -> None: ...
  else:
  _rb_prompt("<the step's line>", res.log)
 ```
+
+`acquire(timeout_ms=..., force_on_timeout=...)` makes the same calls in one: with `force_on_timeout=False`, `wait_acquisition_complete(timeout_ms=...)` (its `RuntimeError` on the timeout); with `True`, the forced path above without the log line. **Returns** `True` when the trigger was forced, `False` otherwise. **Raises** as the calls it makes. Generated code does not call it today.
 
 `force_acquisition_stop()` is an alias of `stop()` (`:STOP`): the scope stops and keeps the frame it has. Generated code does not call it (the forced path forces a trigger instead; `scope.stop` calls `stop()`). **Returns** `None`. **Raises** as per §5.1.
 
@@ -623,6 +627,7 @@ Future spec revisions may add a scope-disarm switch-off if it becomes safety-rel
 | `single` | `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | |
 | `wait_acquisition_complete` | `RuntimeError` (timeout), `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | |
 | `wait_for_single_acq_complete` | `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | A timeout returns `False`. |
+| `acquire` | as `wait_acquisition_complete` | Forcing: only a timeout after the forced trigger raises. |
 | `enable_measurement` | `NotSupportedError` (unknown kind, no form accepted), `NotConnectedError`, `SCPIError` (R&S), `pyvisa.errors.VisaIOError` | |
 | `read_measurement` | `KeyError` (missing ref), `NotSupportedError` (no form answered), `NotConnectedError`; on R&S also `SCPIError`, `pyvisa.errors.VisaIOError` | Generic / Rigol / Keysight wrap instrument errors into `NotSupportedError`; R&S does not (§5.5). |
 | `save_screenshot` | `OSError` (file write), `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | |
