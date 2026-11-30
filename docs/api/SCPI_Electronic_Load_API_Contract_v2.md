@@ -244,7 +244,7 @@ def main(inventory=None, ctx=None):
  _cleanup(ctx, devices, res)
 ```
 
-`_cleanup` switches each load off — `set_output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, before the power supplies (switch-off order 10 vs 20) — asks a SAFE STATE of one driven by hand, then calls `close()` on every device the run owns. A load the run only adopted (held by a Bench session) is never closed, and is switched off only when the session does not keep its state (`ctx.keep_state` false) or the run stopped at a failed limit with `ctx.switch_off_on_stop`; a held load whose state is kept stays on. The same gate applies to the SAFE STATE question of a load driven by hand (the run owns none).
+`_cleanup` switches each load off — `set_output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, before the power supplies (switch-off order 10 vs 20) — asks a SAFE STATE of one driven by hand, then calls `close()` on every device the run owns. A load the run only adopted (held by a Bench session) is never closed, and is switched off only when the gate `owned or not ctx.keep_state or (res.stopped and ctx.switch_off_on_stop)` holds — `res.stopped` being set by a stop at a failed limit and by `@ABORT`; when the gate is false the cleanup leaves its output state unchanged. The same gate applies to the SAFE STATE question of a load driven by hand (the run owns none).
 
 The variable name `eload` is the lowercased equipment id with all underscores preserved. For `<ID> = "ELOAD_PRIMARY"`, the variable is `eload_primary`.
 

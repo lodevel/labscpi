@@ -119,7 +119,7 @@ The class also exposes additional methods that are part of the wider labscpi dev
 |---|---|---|
 | `configure_serial` | DEMOTE | ASRL config, between `connect()` and `initialize()`; bench-wiring concern. |
 | `write_direct` / `query_direct` | DEMOTE | Raw passthrough without error/OPC checks; debugging only. |
-| `output_all` | SUBSTITUTE | A procedure writes one `psu.output` step per channel (`<n>. Set <ID> CH<ch> output = <ON\|OFF>.`); generated code never calls `output_all`. |
+| `output_all` | SUBSTITUTE | A procedure writes one `psu.output` step per channel (`<n>. Set <ID> CH<ch> output = <ON\|OFF>.`), or that step in a loop over the channels (`@FOR ch IN [1, 2]` / `<n>. Set <ID> CH${ch} output = ON.` / `@ENDFOR`: a variable works in the channel field); generated code never calls `output_all`. |
 | `is_connected` | INFRA | Connection-state property; not procedure-author surface. |
 | `selftest_interface` | DEMOTE | Diagnostic adapter probe. |
 
@@ -245,7 +245,7 @@ def main(inventory=None, ctx=None):
  _cleanup(ctx, devices, res)
 ```
 
-`_cleanup` switches each supply off — `output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, after the electronic loads (switch-off order 20 vs 10) — asks a SAFE STATE of one driven by hand, then calls `close()` on every device the run owns. A supply the run only adopted (held by a Bench session) is never closed, and is switched off only when the session does not keep its state (`ctx.keep_state` false) or the run stopped at a failed limit with `ctx.switch_off_on_stop`; a held supply whose state is kept stays on. The same gate applies to the SAFE STATE question of a supply driven by hand (the run owns none).
+`_cleanup` switches each supply off — `output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, after the electronic loads (switch-off order 20 vs 10) — asks a SAFE STATE of one driven by hand, then calls `close()` on every device the run owns. A supply the run only adopted (held by a Bench session) is never closed, and is switched off only when the gate `owned or not ctx.keep_state or (res.stopped and ctx.switch_off_on_stop)` holds — `res.stopped` being set by a stop at a failed limit and by `@ABORT`; when the gate is false the cleanup leaves its output state unchanged. The same gate applies to the SAFE STATE question of a supply driven by hand (the run owns none).
 
 The variable name `psu1` is the lowercased equipment id with all underscores preserved. For `<ID> = "PSU_AUX"`, the variable is `psu_aux`.
 
