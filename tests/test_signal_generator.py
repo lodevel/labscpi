@@ -6,6 +6,7 @@ from labscpi import SignalGenerator
 from labscpi.signal_generator import (
     BaseAdapter,
     BrandAdapter,
+    ChannelError,
     Load,
     NotConnectedError,
     SCPIError,
@@ -99,6 +100,10 @@ def test_unknown_model_warns_and_uses_generic_adapter(caplog):
     try:
         assert pick_adapter(resource.idn) is BaseAdapter
         assert "TG5011A" in caplog.text
+        before = list(resource.commands)
+        with pytest.raises(ChannelError):
+            device.output(2, True)
+        assert resource.commands == before
         device.output(1, False)
         assert "OUTPUT OFF" in resource.commands
     finally:

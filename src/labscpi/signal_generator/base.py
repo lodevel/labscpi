@@ -170,7 +170,7 @@ class _Session:
 
 class BaseAdapter:
     brand = "Generic"
-    channel_count = 2
+    channel_count = 1
     _setup_size = 3276
 
     def __init__(self, session: _Session, idn: str):

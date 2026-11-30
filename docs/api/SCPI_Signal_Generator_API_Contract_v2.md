@@ -104,8 +104,8 @@ VISA session is open. With `defer_init_io=False` it also initializes.
 ### 4.2 `initialize()`
 
 Reads `*IDN?`, selects an adapter and calls its startup hook. The TG5012A inherits
-the generic commands. Unrecognized identities use the generic adapter and log a
-warning. Calling it on an initialized instance is a no-op.
+the generic commands. Unrecognized identities use the one-channel generic
+adapter and log a warning. Calling it on an initialized instance is a no-op.
 
 ### 4.3 `close()`
 
