@@ -7,6 +7,8 @@ from typing import Optional, Any, Dict, Type, Tuple
 import logging
 import re
 
+from ._adapter_log import log_adapter
+
 try:
     import pyvisa  # type: ignore
 except Exception:
@@ -317,6 +319,7 @@ class ElectronicLoad:
             return
         self.identity = self._session.query("*IDN?").strip()
         Adapter = pick_adapter(self.identity or "")
+        log_adapter(self.logger, "electronic load", Adapter, self.identity, generic=Adapter is BaseAdapter)
         self._adapter = Adapter(self._session, self.identity or "")
         # pass runtime options if you want toggles like autolock
         self._adapter.startup()

@@ -37,6 +37,8 @@ import logging
 from typing import Optional, Tuple, Dict, Type, Any
 import re
 
+from ._adapter_log import log_adapter
+
 try:
     import pyvisa  # type: ignore
 except Exception as e:  # pragma: no cover - imported at runtime
@@ -799,6 +801,7 @@ class PowerSupply:
         if self.logger:
             self.logger.debug("IDN parsed: %s", info)
         Adapter = pick_adapter(self.identity or "")
+        log_adapter(self.logger, "power supply", Adapter, self.identity, generic=Adapter is BaseAdapter)
         self._adapter = Adapter(self._session, self.identity or "")
         # pass runtime options if you want toggles like autolock
         self._adapter.startup()

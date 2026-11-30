@@ -500,7 +500,7 @@ Same rationale as `PowerSupply` (per `SCPI_PSU_API_Contract_v2.md` §6.3) and `E
 
 ### 7.1 Logging
 
-The class does NOT append per-call log lines to a per-test list. It uses Python's `logging` module: a `logger` parameter at construction (default `logging.getLogger(__name__ + ".scope")`), DEBUG-level SCPI trace.
+The class does NOT append per-call log lines to a per-test list. It uses Python's `logging` module: a `logger` parameter at construction (default `logging.getLogger(__name__ + ".scope")`), DEBUG-level SCPI trace. `initialize()` logs one INFO line naming the adapter it picked, as `PowerSupply` does (`oscilloscope: adapter RigolDS1000Z (RIGOL TECHNOLOGIES, DS1054Z)`, or `oscilloscope: generic adapter (maker '…' not known)`).
 
 Same rationale as `PowerSupply` (per `SCPI_PSU_API_Contract_v2.md` §7.1).
 

@@ -490,7 +490,7 @@ Same rationale as `PowerSupply` (per `SCPI_PSU_API_Contract_v2.md` §6.3): the l
 
 ### 7.1 Logging
 
-The class does NOT append per-call log lines to a per-test list. It uses Python's `logging` module: a `logger` parameter at construction (default `logging.getLogger(__name__ + ".eload")`), DEBUG-level SCPI trace.
+The class does NOT append per-call log lines to a per-test list. It uses Python's `logging` module: a `logger` parameter at construction (default `logging.getLogger(__name__ + ".eload")`), DEBUG-level SCPI trace. `initialize()` logs one INFO line naming the adapter it picked, as `PowerSupply` does (`electronic load: adapter EA_EL9000Adapter (…)`, or `electronic load: generic adapter (maker '…' not known)`).
 
 Same rationale as `PowerSupply` (per `SCPI_PSU_API_Contract_v2.md` §7.1): SCPI traffic is verbose and machine-parseable; the per-test `res.log` is operator-readable and step-grained.
 

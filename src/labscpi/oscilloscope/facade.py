@@ -36,6 +36,7 @@ from .base import (
     TriggerSweepMode,
     require_connected,
 )
+from .._adapter_log import log_adapter
 from . import pick_adapter
 
 __all__ = ["Oscilloscope"]
@@ -146,6 +147,7 @@ class Oscilloscope:
             return
         self.identity = self._session.query("*IDN?").strip()
         Adapter = pick_adapter(self.identity or "")
+        log_adapter(self.logger, "oscilloscope", Adapter, self.identity, generic=Adapter is BaseAdapter)
         self._adapter = Adapter(self._session, self.identity or "")
 
     # ----- config/runtime -----

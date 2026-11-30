@@ -378,7 +378,7 @@ This is a deliberate design difference from a driver with a `manual_override` fl
 
 ### 7.1 Logging
 
-The class does NOT append per-call log lines to a per-test list (as a driver taking a `log_list` parameter would). It uses Python's `logging` module: a `logger` parameter at construction (default `logging.getLogger(__name__ + ".psu")`), DEBUG-level SCPI trace.
+The class does NOT append per-call log lines to a per-test list (as a driver taking a `log_list` parameter would). It uses Python's `logging` module: a `logger` parameter at construction (default `logging.getLogger(__name__ + ".psu")`), DEBUG-level SCPI trace. `initialize()` logs one INFO line naming the adapter it picked, from its class name and the `*IDN?` vendor and model (`power supply: adapter EA9080Adapter (EA Elektro-Automatik GmbH & Co. KG, PS 9080-60 T)`), or the maker no adapter knows (`power supply: generic adapter (maker 'ACME' not known)`).
 
 This is a deliberate contract difference from such a driver: SCPI traffic is verbose and machine-parseable; the per-test `res.log` is operator-readable and step-grained. Codegen emits `step_progress(n, "<description>", res.log)` per step and lets the SCPI trace stay in the Python logger (where it is captured by the test runner's logging handlers, not by `res.log`).
 
