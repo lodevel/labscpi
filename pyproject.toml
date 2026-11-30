@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "labscpi"
-version = "2.0.9"
-description = "Brand-agnostic SCPI drivers for scopes, PSUs, and e-loads."
+version = "2.1.0"
+description = "Brand-agnostic SCPI drivers for scopes, PSUs, e-loads, and signal generators."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Adrien Lombet" }]
