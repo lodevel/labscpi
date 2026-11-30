@@ -6,7 +6,7 @@ domain: bijective_procedures
 language: en
 version: "2.0.0"
 status: current
-audience: [validator, codegen, inspector, test, llm]
+audience: [validator, codegen, test, llm]
 package: labscpi
 class_name: ElectronicLoad
 facade_module: labscpi.eload_scpi
@@ -18,7 +18,6 @@ related:
  - equipment-and-inventory-v2
  - helpers-api-contract-v2
  - lifecycle-and-cleanup-v2
- - json-code-bijection-v2
 description: "Specifies the public API of the ElectronicLoad driver class: constructor signature, lifecycle, the methods the labscpi pack's generated code and device declaration call (§2), logging behavior, multi-instance naming, and the v2 stability promise."
 ---
 
@@ -175,7 +174,7 @@ The pack's device declaration (`rules_index.json`, `devices.eload`) says how an 
 "safe_off": {"order": 10, "each_channel": "$channels", "calls": [{"call": "set_output", "kwargs": {"channel": "$channel", "on": false}}]}
 ```
 
-At the start of a run, `test.py` calls `open_devices(ctx, res, devices, INVENTORY)`; for each load driven remotely it does the equivalent of:
+At the start of a run, `test.py` calls `open_devices(ctx, res, devices, INVENTORY)`; for each load driven remotely that the run owns it does the equivalent of:
 
 ```python
 eload = ElectronicLoad(ELOAD_VISA, timeout_ms=ELOAD_TIMEOUT_MS)
@@ -183,7 +182,7 @@ eload.connect()
 eload.initialize()
 ```
 
-`visa_address` is passed positionally and `timeout_ms` by keyword. No other constructor parameters are passed. A load driven by hand (`ELOAD_REMOTE = False`) is not created.
+`visa_address` is passed positionally and `timeout_ms` by keyword. No other constructor parameters are passed. A load driven by hand (`ELOAD_REMOTE = False`) is not created. A load the run does not own — one a Bench session already holds (`ctx.devices`) or an inventory `instance` — is adopted as it is: not created or opened, and not closed at the end (§4.4).
 
 ---
 
@@ -197,7 +196,7 @@ def connect(self) -> None: ...
 
 Opens the VISA session against `self.address`. On entry: `self._connected == False`. On normal exit: `self._connected == True`, `self._resource` is a live `pyvisa.Resource`, `self._session` is a configured `_Session`.
 
-The call is idempotent on a connected instance. On `pyvisa` not installed it raises `ImportError`. On address resolution / port-busy / permission-denied, the underlying `pyvisa` exception propagates; there is no retry. The terminations are set to `\n` and the VISA timeout to `timeout_ms`.
+The call is idempotent on a connected instance. Without `pyvisa` the module does not import at all (`ImportError`: `labscpi/__init__` imports the scope facade, which imports `pyvisa.constants`), so `connect()`'s own pyvisa check is never reached. On address resolution / port-busy / permission-denied, the underlying `pyvisa` exception propagates; there is no retry. The terminations are set to `\n` and the VISA timeout to `timeout_ms`.
 
 When `defer_init_io=False`, `connect()` additionally calls `initialize()` before returning. The default `defer_init_io=True` keeps the two calls separate.
 
@@ -235,7 +234,7 @@ def main(inventory=None, ctx=None):
  devices = {}
  eload = None
  try:
- open_devices(ctx, res, devices, INVENTORY) # create, connect(), initialize()
+ open_devices(ctx, res, devices, INVENTORY) # owned ones: create, connect(), initialize(); held ones adopted
  eload = devices.get('ELOAD')
  # ... step bodies, including eload.set_current(...), eload.set_output(...) ...
  except BaseException as _exc:
@@ -245,7 +244,7 @@ def main(inventory=None, ctx=None):
  _cleanup(ctx, devices, res)
 ```
 
-`_cleanup` switches every load off — `set_output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, before the power supplies (switch-off order 10 vs 20) — asks a SAFE STATE of one driven by hand, then calls `close()` on every owned device.
+`_cleanup` switches each load off — `set_output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, before the power supplies (switch-off order 10 vs 20) — asks a SAFE STATE of one driven by hand, then calls `close()` on every device the run owns. A load the run only adopted (held by a Bench session) is never closed, and is switched off only when the session does not keep its state (`ctx.keep_state` false) or the run stopped at a failed limit with `ctx.switch_off_on_stop`; a held load whose state is kept stays on. The same gate applies to the SAFE STATE question of a load driven by hand (the run owns none).
 
 The variable name `eload` is the lowercased equipment id with all underscores preserved. For `<ID> = "ELOAD_PRIMARY"`, the variable is `eload_primary`.
 
@@ -583,7 +582,7 @@ One `<ID>` is one physical load, whatever its channel count: every step names it
 | Method | Raises | Notes |
 |---|---|---|
 | `__init__` | none | Pure constructor; never raises. |
-| `connect` | `ImportError`, `pyvisa.errors.VisaIOError` | Raises on `pyvisa` not installed or address-resolution failure. |
+| `connect` | `pyvisa.errors.VisaIOError` | Raises on address-resolution failure. Without pyvisa the module does not import (`ImportError`). |
 | `initialize` | `NotConnectedError`, `SCPIError`, `pyvisa.errors.VisaIOError` | Raises if `connect()` was not called, `*IDN?` fails, or the EA start-up (`SYST:LOCK 1`) fails. |
 | `close` | the resource's own close error | Adapter shutdown failures swallowed; idempotent. |
 | `set_timeout` | `NotConnectedError` | Before `connect()`. |

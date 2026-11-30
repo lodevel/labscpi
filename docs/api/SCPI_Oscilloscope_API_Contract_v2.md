@@ -6,7 +6,7 @@ domain: bijective_procedures
 language: en
 version: "2.0.0"
 status: current
-audience: [validator, codegen, inspector, test, llm]
+audience: [validator, codegen, test, llm]
 package: labscpi
 class_name: Oscilloscope
 facade_module: labscpi.oscilloscope_scpi
@@ -18,7 +18,6 @@ related:
  - equipment-and-inventory-v2
  - helpers-api-contract-v2
  - lifecycle-and-cleanup-v2
- - json-code-bijection-v2
 description: "Specifies the public API of the Oscilloscope driver class: constructor signature, lifecycle, the methods the labscpi pack's generated code and device declaration call (§2), the underlying labscpi methods the v2 wrappers delegate to, logging behavior, multi-instance naming, and the v2 stability promise."
 ---
 
@@ -106,7 +105,7 @@ The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.0 — its de
 | `set_probe_sensitivity` | `(ch: int, v_per_a: float) -> None` | Maps `scope.configure_channel.probe_sensitivity_v_per_a`. Written as the attenuation `1 / v_per_a`. |
 | `set_time_scale` | `(sec_per_div: float) -> None` | Maps `scope.configure_timebase.time_scale_s_per_div`. |
 | `set_time_position` | `(sec: float) -> None` | Maps `scope.configure_timebase.time_position_s`. |
-| `set_trigger` | `(*, edge_src: str, level: float \| None = None, slope: TriggerSlope \| str \| None = None) -> None` | Maps `scope.configure_trigger` core. edge_src is `CHAN<n>`, `MATH<n>` or `EXT` (other text is sent as given). slope in driver tokens {POS, NEG, BOTH} (`TriggerSlope`; grammar rising / falling / either); Rigol sends `RFAL` for BOTH, R&S `EITHer`; another slope raises `NotSupportedError`. A `level` / `slope` left out (None) is not written; the scope keeps its own. |
+| `set_trigger` | `(*, edge_src: str, level: float \| None = None, slope: str \| None = None) -> None` | Maps `scope.configure_trigger` core. edge_src is `CHAN<n>`, `MATH<n>` or `EXT` (other text is sent as given). slope in driver tokens {POS, NEG, BOTH} (a `TriggerSlope` member works too, though the facade annotates `str`; grammar rising / falling / either); Rigol sends `RFAL` for BOTH, R&S `EITHer`; another slope raises `NotSupportedError`. A `level` / `slope` left out (None) is not written; the scope keeps its own. |
 | `set_trigger_sweep` | `(mode: TriggerSweepMode \| str) -> None` | Maps `scope.configure_trigger.sweep`. mode in driver tokens {AUTO, NORM, SINGLE} (`TriggerSweepMode`); another mode raises `NotSupportedError`. The sweep is read back after it is set. |
 | `set_math_function` | `(math: int, op: MathOperator \| str, src_a: str, src_b: str) -> None` | Maps `scope.configure_channel.operation` + `operand_a/b` (math channel). Grammar: ADD, SUBTRACT, MULTIPLY, DIVIDE; the driver takes every `MathOperator` token (§5.7). Sources `CHAN<n>` or `MATH<n>`. Each model spells it (operation + sources, or an expression). |
 | `run` | `() -> None` | Maps `scope.run`. |
@@ -201,7 +200,7 @@ The pack's device declaration (`rules_index.json`, `devices.scope`) says how an 
 "close": [{"call": "close"}]
 ```
 
-At the start of a run, `test.py` calls `open_devices(ctx, res, devices, INVENTORY)`; for each scope driven remotely it does the equivalent of:
+At the start of a run, `test.py` calls `open_devices(ctx, res, devices, INVENTORY)`; for each scope driven remotely that the run owns it does the equivalent of:
 
 ```python
 scope = Oscilloscope(SCOPE_VISA, timeout_ms=SCOPE_TIMEOUT_MS)
@@ -210,7 +209,7 @@ scope.initialize()
 scope.reset()
 ```
 
-`visa_address` is passed positionally and `timeout_ms` by keyword. No other constructor parameters are passed. A scope driven by hand (`SCOPE_REMOTE = False`) is not created.
+`visa_address` is passed positionally and `timeout_ms` by keyword. No other constructor parameters are passed. A scope driven by hand (`SCOPE_REMOTE = False`) is not created. A scope the run does not own — one a Bench session already holds (`ctx.devices`) or an inventory `instance` — is adopted as it is: not created, opened or reset, and not closed at the end.
 
 ---
 
@@ -265,7 +264,7 @@ def main(inventory=None, ctx=None):
  devices = {}
  scope = None
  try:
- open_devices(ctx, res, devices, INVENTORY) # create, connect(), initialize(), reset()
+ open_devices(ctx, res, devices, INVENTORY) # owned ones: create, connect(), initialize(), reset(); held ones adopted
  scope = devices.get('SCOPE')
  # ... step bodies, including scope.single(), scope.wait_acquisition_complete(...), scope.enable_measurement(...), scope.read_measurement(...), scope.save_screenshot(...) ...
  except BaseException as _exc:
@@ -371,7 +370,7 @@ Arm a measurement of `kind` on `source_channel` (plus `source_channel_2` for dua
 | `ref` | int \| str | The measurement id this binds: a number (`{3}`) or a name (`{Vout}`, `{Vrail[3]}`). Stored as `str(ref)`, so `3` and `"3"` are the same ref. Used by `read_measurement(ref)` to identify which (kind, channel[, channel_2]) to query. |
 | `kind` | str \| `Measure` | One of the 23 `Measure` tokens (§5.7): `VPP`, `VMAX`, `VMIN`, `TOP`, `BASE`, `AVG`, `RMS`, `FREQ`, `PERIOD`, `RISE`, `FALL`, `PDUTY`, `NDUTY`, `PWID`, `NWID`, `RR_DELAY`, `RF_DELAY`, `FR_DELAY`, `FF_DELAY`, `RR_PHASE`, `RF_PHASE`, `FR_PHASE`, `FF_PHASE` (any case). Bare `DELAY` / `PHASE` are not tokens: they raise `NotSupportedError` (`unknown measure kind`). The 8 edge-locked variants use Rigol-native SCPI tokens (`RRDelay`/.../`FFPHase`) as the cross-vendor default; Keysight sends all four delays as `DELay` and all four phases as `PHASe`, R&S all delays as `DEL` (with `:DELay:SLOPe` set from the two edges) and all phases as `PHASe`. First letter = source-1 edge, second = source-2 edge (R=rising, F=falling). |
 | `source_channel` | str | `CHAN<n>` or `MATH<n>` (any n >= 1). The adapter turns it into its own token (e.g. Keysight `FUNCtion<n>` for `MATH<n>`, R&S `CH<n>` / `MA<n>`, bare `MATH` on a one-math model); other text is sent as given. For dual-source kinds, this is the primary / source-1 channel. |
-| `source_channel_2` | str \| None | The second channel of a dual-source (edge-locked) kind; the driver uses `CHAN2` when it is left out. Given with a single-source kind, the two-source command form is sent (the driver does not refuse it; the grammar never writes it). Same forms as `source_channel`. |
+| `source_channel_2` | str \| None | The second channel of a dual-source (edge-locked) kind. A dual-source measurement needs it given explicitly: generated code always passes it for the eight edge-locked kinds. Left out, no adapter supplies a default: the single-source form is sent (generic / Rigol `:MEAS:ITEM RRDelay,CHAN1`, Keysight `:MEASure:DELay CHAN1`, R&S a measurement place whose `:SOURce` is `CH1` alone), and the reading is the instrument's answer to that. (The adapters' two-source test looks up the vendor token in `MEAS_SIGNATURES`, which is keyed by kind name, so it never matches; only a given `source_channel_2` selects the two-source form.) Given with a single-source kind, the two-source command form is sent (the driver does not refuse it; the grammar never writes it). Same forms as `source_channel`. |
 
 **Returns** `None` on success. **Raises** as per §5.1, plus `NotSupportedError` for an unknown kind or when the instrument accepts none of the adapter's command forms.
 
@@ -403,8 +402,10 @@ Read the current value of the measurement previously enabled under `ref`.
 
 **Raises:**
 - `KeyError` if `read_measurement(ref)` is called without a prior `enable_measurement(ref, ...)` on this instance. The run's handler catches it.
-- `NotSupportedError` when the instrument answers none of the adapter's query forms with a number (the generic adapter swallows each form's error, `SCPIError` included, and tries the next).
-- `NotConnectedError`, `pyvisa.errors.VisaIOError` as per §5.1.
+- Generic adapter (and Rigol): `NotSupportedError` when the instrument answers none of its query forms with a number — it swallows each form's error (`SCPIError`, `VisaIOError`, a reply with no number) and tries the next.
+- Keysight: `NotSupportedError` for any failure of its one query (the error is wrapped).
+- R&S: nothing is wrapped — `SCPIError` (an instrument error, or a `:RESult?` reply with no number), `NotSupportedError` (a failed command answered with an unsupported-command error, §7.2) or `pyvisa.errors.VisaIOError` propagate as raised, from the query or from setting up the measurement place again.
+- `NotConnectedError` as per §5.1.
 
 **Generated call site**:
 
@@ -591,7 +592,7 @@ scope_primary = devices.get('SCOPE_PRIMARY')
 scope_aux = devices.get('SCOPE_AUX')
 ```
 
-`open_devices` creates, connects, initializes and resets each remote scope (§3.4). The two instances are independent: separate VISA sessions, separate brand adapters, separate measurement registries.
+`open_devices` creates, connects, initializes and resets each remote scope the run owns; one a Bench session already holds is adopted as it is (§3.4). The two instances are independent: separate VISA sessions, separate brand adapters, separate measurement registries.
 
 ### 8.2 Local variable name derivation
 
@@ -623,12 +624,12 @@ Future spec revisions may add a scope-disarm switch-off if it becomes safety-rel
 | `wait_acquisition_complete` | `RuntimeError` (timeout), `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | |
 | `wait_for_single_acq_complete` | `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | A timeout returns `False`. |
 | `enable_measurement` | `NotSupportedError` (unknown kind, no form accepted), `NotConnectedError`, `SCPIError` (R&S), `pyvisa.errors.VisaIOError` | |
-| `read_measurement` | `KeyError` (missing ref), `NotSupportedError` (no form answered), `NotConnectedError` | |
+| `read_measurement` | `KeyError` (missing ref), `NotSupportedError` (no form answered), `NotConnectedError`; on R&S also `SCPIError`, `pyvisa.errors.VisaIOError` | Generic / Rigol / Keysight wrap instrument errors into `NotSupportedError`; R&S does not (§5.5). |
 | `save_screenshot` | `OSError` (file write), `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | |
 | `set_trigger`, `set_trigger_sweep`, `set_channel_units`, `set_math_function` | `NotSupportedError` (token outside its set, §5.7), plus as `single` | |
 | `set_probe_attenuation` | `ValueError` (Rigol: factor not in its list), plus as `single` | |
 
-Before `initialize()` a connected instance has no adapter: a method that needs one fails (`AttributeError`). The run's `except BaseException` handler catches every exception type listed above. The forced path of `scope.acquire` tests `wait_for_single_acq_complete`'s `False`; generated code wraps no driver call in a `try/except`.
+Before `initialize()` a connected instance has no adapter: a method that needs one fails (`AttributeError`; `set_channel_enabled` / `is_channel_enabled` check first and raise `AssertionError`). The run's `except BaseException` handler catches every exception type listed above. The forced path of `scope.acquire` tests `wait_for_single_acq_complete`'s `False`; generated code wraps no driver call in a `try/except`.
 
 ---
 

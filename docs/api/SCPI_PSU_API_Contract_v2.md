@@ -6,7 +6,7 @@ domain: bijective_procedures
 language: en
 version: "2.0.0"
 status: current
-audience: [validator, codegen, inspector, test, llm]
+audience: [validator, codegen, test, llm]
 package: labscpi
 class_name: PowerSupply
 facade_module: labscpi.psu_scpi
@@ -18,7 +18,6 @@ related:
  - equipment-and-inventory-v2
  - helpers-api-contract-v2
  - lifecycle-and-cleanup-v2
- - json-code-bijection-v2
 description: "Specifies the public API of the PowerSupply driver class: constructor signature, lifecycle, the methods the labscpi pack's generated code and device declaration call (§2), logging behavior, multi-instance naming, and the v2 stability promise."
 ---
 
@@ -120,7 +119,7 @@ The class also exposes additional methods that are part of the wider labscpi dev
 |---|---|---|
 | `configure_serial` | DEMOTE | ASRL config, between `connect()` and `initialize()`; bench-wiring concern. |
 | `write_direct` / `query_direct` | DEMOTE | Raw passthrough without error/OPC checks; debugging only. |
-| `output_all` | SUBSTITUTE | Decomposes into a `@FOR ch in [...]: <n>. Turn <DEV> CH${ch} ON.` macro over `psu.output`. |
+| `output_all` | SUBSTITUTE | A procedure writes one `psu.output` step per channel (`<n>. Set <ID> CH<ch> output = <ON\|OFF>.`); generated code never calls `output_all`. |
 | `is_connected` | INFRA | Connection-state property; not procedure-author surface. |
 | `selftest_interface` | DEMOTE | Diagnostic adapter probe. |
 
@@ -176,7 +175,7 @@ The pack's device declaration (`rules_index.json`, `devices.psu`) says how an in
 "safe_off": {"order": 20, "each_channel": "$channels", "calls": [{"call": "output", "kwargs": {"channel": "$channel", "on": false}}]}
 ```
 
-At the start of a run, `test.py` calls `open_devices(ctx, res, devices, INVENTORY)`; for each power supply driven remotely it does the equivalent of:
+At the start of a run, `test.py` calls `open_devices(ctx, res, devices, INVENTORY)`; for each power supply driven remotely that the run owns it does the equivalent of:
 
 ```python
 psu1 = PowerSupply(PSU1_VISA, timeout_ms=PSU1_TIMEOUT_MS)
@@ -184,7 +183,7 @@ psu1.connect()
 psu1.initialize()
 ```
 
-`visa_address` is passed positionally and `timeout_ms` by keyword. No other constructor parameters are passed. A supply driven by hand (`PSU1_REMOTE = False`) is not created.
+`visa_address` is passed positionally and `timeout_ms` by keyword. No other constructor parameters are passed. A supply driven by hand (`PSU1_REMOTE = False`) is not created. A supply the run does not own — one a Bench session already holds (`ctx.devices`) or an inventory `instance` — is adopted as it is: not created or opened, and not closed at the end (§4.4).
 
 ---
 
@@ -198,7 +197,7 @@ def connect(self) -> None: ...
 
 Opens the VISA session against `self.address`. On entry: `self._connected == False`. On normal exit: `self._connected == True`, `self._resource` is a live `pyvisa.Resource`, `self._session` is a configured `_Session`.
 
-The call is idempotent on a connected instance (returns immediately). On `pyvisa` not installed it raises `ImportError`. On address resolution / port-busy / permission-denied, the underlying `pyvisa` exception propagates (typically `pyvisa.errors.VisaIOError`); there is no retry. The terminations are set to `\n` and the VISA timeout to `timeout_ms`.
+The call is idempotent on a connected instance (returns immediately). Without `pyvisa` the module does not import at all (`ImportError`: `labscpi/__init__` imports the scope facade, which imports `pyvisa.constants`), so `connect()`'s own pyvisa check is never reached. On address resolution / port-busy / permission-denied, the underlying `pyvisa` exception propagates (typically `pyvisa.errors.VisaIOError`); there is no retry. The terminations are set to `\n` and the VISA timeout to `timeout_ms`.
 
 When `defer_init_io=False`, `connect()` additionally calls `initialize()` before returning. The default `defer_init_io=True` keeps the two calls separate so the bring-up reads as connect-then-init.
 
@@ -236,7 +235,7 @@ def main(inventory=None, ctx=None):
  devices = {}
  psu1 = None
  try:
- open_devices(ctx, res, devices, INVENTORY) # create, connect(), initialize()
+ open_devices(ctx, res, devices, INVENTORY) # owned ones: create, connect(), initialize(); held ones adopted
  psu1 = devices.get('PSU1')
  # ... step bodies, including psu1.set_voltage(...), psu1.output(...) ...
  except BaseException as _exc:
@@ -246,7 +245,7 @@ def main(inventory=None, ctx=None):
  _cleanup(ctx, devices, res)
 ```
 
-`_cleanup` switches every supply off — `output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, after the electronic loads (switch-off order 20 vs 10) — asks a SAFE STATE of one driven by hand, then calls `close()` on every owned device.
+`_cleanup` switches each supply off — `output(channel=<ch>, on=False)` on each channel of its `<ID>_CHANNELS` list, after the electronic loads (switch-off order 20 vs 10) — asks a SAFE STATE of one driven by hand, then calls `close()` on every device the run owns. A supply the run only adopted (held by a Bench session) is never closed, and is switched off only when the session does not keep its state (`ctx.keep_state` false) or the run stopped at a failed limit with `ctx.switch_off_on_stop`; a held supply whose state is kept stays on. The same gate applies to the SAFE STATE question of a supply driven by hand (the run owns none).
 
 The variable name `psu1` is the lowercased equipment id with all underscores preserved. For `<ID> = "PSU_AUX"`, the variable is `psu_aux`.
 
@@ -271,7 +270,7 @@ Set the specified channel's voltage setpoint.
 
 **Raises:**
 - `NotConnectedError` if called before `connect()` (and fails with no adapter bound if called before `initialize()`).
-- `ChannelError` for a channel below 1, or one the model does not have (CPX400DP / CPX200DP: 1-2; EA 9080: 1).
+- `ChannelError` for a channel below 1, or one the model does not have (CPX400DP / CPX200DP: 1-2; EA 9080: 1). The general Aim-TTi adapter has no such check: it sends `INST:NSEL <ch>` as given and, when the instrument refuses it for a channel other than 1, raises `NotSupportedError`.
 - `SCPIError` if `check_errors=True` (the constructor default) and the instrument's error queue contains a non-zero entry after the command, or when the read-back setpoint differs (below).
 - `pyvisa.errors.VisaIOError` on transport failure (port closed mid-write, read timeout, etc.). All exceptions propagate uncaught — the run's handler catches them.
 
@@ -473,7 +472,7 @@ One `<ID>` is one physical supply, whatever its channel count: every step names 
 | Method | Raises | Notes |
 |---|---|---|
 | `__init__` | none | Pure constructor; never raises. |
-| `connect` | `ImportError`, `pyvisa.errors.VisaIOError` | Raises on `pyvisa` not installed or address-resolution failure. |
+| `connect` | `pyvisa.errors.VisaIOError` | Raises on address-resolution failure. Without pyvisa the module does not import (`ImportError`). |
 | `initialize` | `NotConnectedError`, `SCPIError`, `pyvisa.errors.VisaIOError` | Raises if `connect()` was not called, `*IDN?` fails, or the adapter's start-up fails (EA 9080 `SYST:LOCK ON`). |
 | `close` | the resource's own close error | Adapter shutdown failures swallowed; idempotent. |
 | `set_timeout` | `NotConnectedError` | Before `connect()`. |
