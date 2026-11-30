@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 try:
     import pyvisa
@@ -15,6 +16,7 @@ from .base import (
     BaseAdapter,
     Load,
     NotConnectedError,
+    NotSupportedError,
     SequenceStep,
     Waveform,
     _Session,
@@ -552,3 +554,199 @@ class SignalGenerator:
 
     def measure_frequency(self) -> float:
         return self._dev.measure_frequency()
+
+    def selftest_interface(self, channels: tuple[int, ...] = (1,)) -> dict:
+        """Exercise the interface with the outputs disconnected from the DUT."""
+        adapter = self._dev
+        out = {
+            "identity": self.identity,
+            "adapter": type(adapter).__name__,
+            "calls": {},
+            "features": {},
+        }
+
+        transport_failed = False
+
+        def _call(name, fn, *args, **kwargs):
+            nonlocal transport_failed
+            if transport_failed and not name.endswith(".output_off_unchecked"):
+                return None
+            self.logger.info("selftest >> %s", name)
+            start = time.monotonic()
+            try:
+                result = fn(*args, **kwargs)
+            except NotSupportedError as error:
+                self.logger.info(
+                    "selftest    SKIP (%.0f ms) %s: %s",
+                    (time.monotonic() - start) * 1000,
+                    name,
+                    error,
+                )
+                out["calls"][name] = {
+                    "ok": False,
+                    "error": "NotSupported",
+                    "msg": str(error),
+                }
+                out["features"][name] = False
+            except Exception as error:  # noqa: BLE001
+                transport_error = isinstance(error, OSError) or (
+                    pyvisa is not None and isinstance(error, pyvisa.errors.VisaIOError)
+                )
+                transport_failed = transport_failed or transport_error
+                self.logger.info(
+                    "selftest    FAIL (%.0f ms) %s: %s",
+                    (time.monotonic() - start) * 1000,
+                    name,
+                    error,
+                )
+                out["calls"][name] = {
+                    "ok": False,
+                    "error": type(error).__name__,
+                    "msg": str(error),
+                }
+                if transport_error:
+                    out["calls"][name]["transport_error"] = True
+            else:
+                self.logger.info(
+                    "selftest    OK   (%.0f ms) %s",
+                    (time.monotonic() - start) * 1000,
+                    name,
+                )
+                out["calls"][name] = {"ok": True}
+                return result
+            return None
+
+        _call("query_raw_idn", self.query_raw, "*IDN?")
+        _call("get_reference_clock", self.get_reference_clock)
+        _call("is_operation_complete", self.is_operation_complete)
+        if adapter.channel_count > 1:
+            _call("set_tracking_off", self.set_tracking, "off")
+            _call("set_output_coupling_off", self.set_output_coupling, False)
+            _call("set_amplitude_coupling_off", self.set_amplitude_coupling, False)
+            _call("set_frequency_coupling_off", self.set_frequency_coupling, False)
+            _call(
+                "set_pulse_frequency_coupling_off",
+                self.set_frequency_coupling,
+                False,
+                pulse=True,
+            )
+
+        channels = channels or (1,)
+        for channel in channels:
+            if transport_failed:
+                break
+            if not self._selftest_channel(channel, _call, out["calls"]):
+                return out
+
+        if adapter.channel_count > 1:
+            _call("align_phase", self.align_phase)
+            if set(channels) == set(range(1, adapter.channel_count + 1)):
+                _call("set_tracking_equal", self.set_tracking, "equal")
+                _call("set_tracking_off_final", self.set_tracking, "off")
+        _call("get_arbitrary_info", self.get_arbitrary_info, 1)
+        _call("download_arbitrary", self.download_arbitrary, 1)
+        _call("capture_setup", self.capture_setup)
+        return out
+
+    def _selftest_channel(self, channel, call, calls) -> bool:
+        def _call(name, fn, *args, **kwargs):
+            return call(f"ch{channel}.{name}", fn, channel, *args, **kwargs)
+
+        def _ok(name):
+            return calls.get(f"ch{channel}.{name}", {}).get("ok", False)
+
+        try:
+            _call("output_off_initial", self.output, False)
+            if not _ok("output_off_initial"):
+                return False
+            _call("set_sweep_disabled", self.set_sweep_enabled, False)
+            _call("set_burst_off", self.set_burst_mode, "off")
+            _call("set_modulation_off", self.set_modulation, "off")
+            _call("set_waveform_sine", self.set_waveform, Waveform.SINE)
+            _call("set_expected_load", self.set_expected_load, Load.HIGH_Z)
+            _call("set_frequency", self.set_frequency, 1_000)
+            _call("set_period", self.set_period, 0.001)
+            _call("set_amplitude", self.set_amplitude, 0.1)
+            _call("set_offset", self.set_offset, 0)
+            _call("set_phase", self.set_phase, 0)
+            _call("set_output_polarity", self.set_output_polarity, "normal")
+            core = (
+                "set_sweep_disabled",
+                "set_burst_off",
+                "set_modulation_off",
+                "set_expected_load",
+                "set_waveform_sine",
+                "set_frequency",
+                "set_amplitude",
+                "set_offset",
+            )
+            if all(_ok(name) for name in core):
+                _call("output_on", self.output, True)
+            else:
+                calls[f"ch{channel}.output_on"] = {
+                    "ok": False,
+                    "error": "PrerequisiteFailed",
+                }
+        finally:
+            _call("output_off", self.output, False)
+            shutdown = calls.get(f"ch{channel}.output_off")
+            if shutdown is None or shutdown.get("transport_error"):
+                _call("output_off_unchecked", self._selftest_output_off)
+                if _ok("output_off_unchecked"):
+                    calls[f"ch{channel}.output_off_unchecked"]["confirmed"] = False
+        if not _ok("output_off"):
+            return False
+
+        _call("set_waveform_square", self.set_waveform, Waveform.SQUARE)
+        _call("set_square_duty_cycle", self.set_square_duty_cycle, 40)
+        _call("set_waveform_ramp", self.set_waveform, Waveform.RAMP)
+        _call("set_ramp_symmetry", self.set_ramp_symmetry, 40)
+        _call("set_waveform_pulse", self.set_waveform, Waveform.PULSE)
+        _call("set_pulse_frequency", self.set_frequency, 1_000, waveform=Waveform.PULSE)
+        _call("set_pulse_width", self.set_pulse_width, 0.0002)
+        _call("set_pulse_duty_cycle", self.set_pulse_duty_cycle, 25)
+        _call("set_pulse_edge_range", self.set_pulse_edge_range, 1)
+        _call("set_pulse_rise_time", self.set_pulse_rise_time, 20e-9)
+        _call("set_pulse_fall_time", self.set_pulse_fall_time, 25e-9)
+        _call("set_pulse_delay", self.set_pulse_delay, 1e-6)
+        _call("set_prbs_pattern", self.set_prbs_pattern, 7)
+        _call("set_prbs_bit_rate", self.set_prbs_bit_rate, 1_000)
+        _call("set_prbs_edge_time", self.set_prbs_edge_time, 20e-9)
+        _call("set_waveform_noise", self.set_waveform, Waveform.NOISE)
+        _call("set_waveform_sine_final", self.set_waveform, Waveform.SINE)
+        _call("set_noise_levels", self.set_noise_levels, 10, 90)
+        _call("enable_noise", self.set_noise_enabled, True)
+        _call("disable_noise", self.set_noise_enabled, False)
+        _call("set_trigger_source_internal", self.set_trigger_source, "internal")
+        _call("set_trigger_edge", self.set_trigger_edge, "rising")
+        _call("set_trigger_period", self.set_trigger_period, 0.01)
+        _call("set_trigger_source_manual", self.set_trigger_source, "manual")
+        _call("set_trigger_output", self.set_trigger_output, "auto")
+        _call("set_sync_source", self.set_sync_source, "carrier")
+        _call("configure_sweep", self.configure_sweep, 900, 1_100, 0.1, triggered=True)
+        _call("enable_sweep", self.set_sweep_enabled, True)
+        call(f"ch{channel}.trigger_sweep", self.trigger)
+        _call("disable_sweep", self.set_sweep_enabled, False)
+        _call("configure_burst", self.configure_burst, count=3, phase_degrees=0)
+        _call("enable_burst", self.set_burst_mode, "cycles")
+        call(f"ch{channel}.trigger_burst", self.trigger)
+        _call("disable_burst", self.set_burst_mode, "off")
+        _call("configure_am", self.configure_am, 20, frequency_hz=100)
+        _call("enable_am", self.set_modulation, "am")
+        _call("disable_am", self.set_modulation, "off")
+        _call("configure_fm", self.configure_fm, 100, frequency_hz=100)
+        _call("configure_pm", self.configure_pm, 20, frequency_hz=100)
+        _call("configure_fsk", self.configure_fsk, 1_100, rate_hz=100)
+        _call("configure_bpsk", self.configure_bpsk, 90, rate_hz=100)
+        _call("configure_sum", self.configure_sum, 20, frequency_hz=100)
+        _call("is_output_on", self.is_output_on)
+        return True
+
+    def _selftest_output_off(self, channel: int) -> None:
+        session = self._session
+        check_errors, wait_opc = session.check_errors, session.wait_opc
+        session.check_errors = session.wait_opc = False
+        try:
+            self.output(channel, False)
+        finally:
+            session.check_errors, session.wait_opc = check_errors, wait_opc

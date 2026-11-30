@@ -56,6 +56,7 @@ selects commands and determines which operations and readbacks are available.
 | Waveform memory | Select, define, resize, upload and download |
 | Advanced modes | Sequences, IQ and model-dependent waveform controls |
 | Instrument state | Setup slots, binary setup snapshots and operation completion |
+| Diagnostics | `selftest_interface` |
 
 ## 3. Constructor
 
@@ -127,7 +128,8 @@ finally:
 
 ## 5. Per-method specifications
 
-Channels and slots are 1-based. Setters return `None`. A set operation can adjust
+Channels and slots are 1-based. The TG5012A has two output channels. Setters
+return `None`. A set operation can adjust
 related instrument settings under the instrument's own rules.
 
 ### 5.1 Waveform and output
@@ -165,7 +167,7 @@ related instrument settings under the instrument's own rules.
 | Method | Behavior |
 |---|---|
 | `set_trigger_source(channel, mode)` | Select `internal`, `external`, `other_channel` or `manual`. |
-| `set_trigger_period(channel, seconds)`, `set_trigger_edge(channel, mode)` | Set internal period or `rising`/`falling` edge. |
+| `set_trigger_period(channel, seconds)`, `set_trigger_edge(channel, mode)` | Set the period for internal triggering or the `rising`/`falling` edge. |
 | `trigger()` | Send the software trigger. |
 | `set_sync_enabled(channel, on)`, `set_sync_source(channel, mode)`, `set_trigger_output(channel, mode)` | Control the sync connector and cross-channel trigger signal. Sources include `auto`, `carrier`, `modulation`, `sweep`, `burst` and `trigger`. Trigger output also accepts `off`. |
 | `set_reference_clock(source)`, `get_reference_clock()` | Set or query `internal` or `external` reference. |
@@ -178,7 +180,7 @@ related instrument settings under the instrument's own rules.
 
 | Method | Behavior |
 |---|---|
-| `select_arbitrary(channel, name)`, `set_arb_dc_offset(channel, volts)` | Select a built-in waveform, slot or stored name, or set arbitrary DC offset. |
+| `select_arbitrary(channel, name)`, `set_arb_dc_offset(channel, volts)` | Select a built-in waveform, slot or stored name. Set the DC level with the built-in DC waveform selected. |
 | `define_arbitrary(slot, name, *, interpolate=True)`, `resize_arbitrary(slot, sample_count)` | Define or resize a slot. The TG5012A may clear adjacent slots when growing a waveform. |
 | `get_arbitrary_info(slot)`, `download_arbitrary(slot)`, `upload_arbitrary(slot, data)` | Query slot metadata, read or write waveform bytes. TG5012A slots 1–4 use two bytes per sample, high byte first. The upload must match the slot size. |
 | `save_setup(slot)`, `recall_setup(slot)`, `reset()` | Save/recall an instrument preset or restore instrument defaults. |
@@ -210,6 +212,17 @@ adapter can implement them using the same public signatures.
 `SequenceStep` has `waveforms` (one stored waveform name per channel),
 `repeat=1`, `wait_for=None`, `next_step=None`, `event_jump=None`,
 `jump_immediate=False`, and `markers=()`.
+
+### 5.6 `selftest_interface(channels=(1,))`
+
+Bench diagnostic. Disconnect the DUT before running it. The test changes
+settings, briefly enables each selected main output, and attempts to turn
+it off even if a check fails. An unconfirmed output disable stops the test.
+The diagnostic leaves the test settings in place.
+
+Returns `identity`, `adapter`, `calls` and `features`. Each call records its
+result or exception, with unsupported checks reported separately. Progress
+goes to the driver logger at INFO level.
 
 ## 6. Manual-mode handling
 

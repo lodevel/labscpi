@@ -52,6 +52,7 @@ def test_tg5012a_selection_and_output_lifecycle():
     device = SignalGenerator("ASRL8::INSTR", rm=MockResourceManager(resource))
     assert pick_adapter(resource.idn) is TG5012AAdapter
     assert TG5012AAdapter.output is BaseAdapter.output
+    assert TG5012AAdapter.channel_count == 2
     device.connect()
     assert resource.commands == []
     with pytest.raises(NotConnectedError):
@@ -184,3 +185,74 @@ def test_arbitrary_binary_read_uses_declared_length(reply, expected):
         assert resource.commands[-1] == "ARB1?"
     finally:
         device.close()
+
+
+@pytest.mark.parametrize("transport_error", [False, True])
+def test_selftest_attempts_output_off_when_output_on_reports_failure(transport_error):
+    resource = MockGeneratorResource()
+    original_write = resource.write
+    original_query = resource.query
+
+    def write(command):
+        original_write(command)
+        if command == "OUTPUT ON":
+            resource.status = "16"
+            resource.error = "-108"
+
+    def query(command):
+        reply = original_query(command)
+        if command == "*ESR?":
+            resource.status = "0"
+        if (
+            command == "*OPC?"
+            and transport_error
+            and resource.commands[-2] == "OUTPUT ON"
+        ):
+            raise OSError("Serial timeout")
+        return reply
+
+    resource.write = write
+    resource.query = query
+    device = SignalGenerator("ASRL8::INSTR", rm=MockResourceManager(resource))
+    device.connect()
+    try:
+        device.initialize()
+        result = device.selftest_interface()
+    finally:
+        device.close()
+
+    assert "OUTPUT OFF" in resource.commands[resource.commands.index("OUTPUT ON") + 1 :]
+    if transport_error:
+        assert result["calls"]["ch1.output_on"]["transport_error"]
+        assert result["calls"]["ch1.output_off_unchecked"]["confirmed"] is False
+        assert "ch1.set_waveform_square" not in result["calls"]
+        assert resource.commands[-2:] == ["CHN 1", "OUTPUT OFF"]
+    else:
+        assert result["calls"]["ch1.output_on"]["error"] == "SCPIError"
+        assert result["calls"]["ch1.output_off"]["ok"]
+        assert result["features"]["ch1.is_output_on"] is False
+
+
+def test_selftest_aborts_if_initial_output_off_is_refused():
+    resource = MockGeneratorResource()
+    original_write = resource.write
+
+    def write(command):
+        original_write(command)
+        if command == "OUTPUT OFF":
+            resource.status = "16"
+            resource.error = "-108"
+
+    resource.write = write
+    device = SignalGenerator(
+        "ASRL8::INSTR", rm=MockResourceManager(resource), defer_init_io=False
+    )
+    device.connect()
+    try:
+        result = device.selftest_interface()
+    finally:
+        device.close()
+
+    assert result["calls"]["ch1.output_off_initial"]["error"] == "SCPIError"
+    assert "OUTPUT ON" not in resource.commands
+    assert not any(command.startswith("WAVE ") for command in resource.commands)
