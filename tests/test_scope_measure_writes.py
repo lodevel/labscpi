@@ -1,4 +1,5 @@
-"""The measure commands each adapter writes: a two-source kind left without its second source gets CHAN2,
+"""The measure commands each adapter writes: a two-source kind left without its second source (or given an empty
+one) gets CHAN2,
 and the Rigol statistics toggle writes its one real command."""
 from __future__ import annotations
 
@@ -44,6 +45,12 @@ def test_a_two_source_kind_left_without_its_second_source_gets_chan2(adapter, en
 @pytest.mark.parametrize("adapter, enable, _query, _single", ADAPTERS)
 def test_a_given_second_source_is_written_as_given(adapter, enable, _query, _single):
     assert _sent(adapter, lambda a: a.enable_measure("RR_DELAY", "CHAN1", "CHAN3")) == [enable.replace("CHAN2", "CHAN3")]
+
+
+@pytest.mark.parametrize("adapter, enable, query, _single", ADAPTERS)
+def test_an_empty_second_source_falls_back_to_chan2(adapter, enable, query, _single):
+    assert _sent(adapter, lambda a: a.enable_measure("RR_DELAY", "CHAN1", "")) == [enable]
+    assert _sent(adapter, lambda a: a.get_measure("RR_DELAY", "CHAN1", "")) == [query]
 
 
 @pytest.mark.parametrize("adapter, _enable, _query, single", ADAPTERS)

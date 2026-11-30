@@ -610,17 +610,17 @@ class BaseAdapter:
         value = float(m.group(0))
         return float("nan") if abs(value) >= self.SCPI_NO_VALUE else value
 
-# tokens that require two sources
+# kinds (Measure names) that take two sources
     MEAS_SIGNATURES: dict[str, int] = {
         "RR_DELAY": 2, "RF_DELAY": 2, "FR_DELAY": 2, "FF_DELAY": 2,
         "RR_PHASE": 2, "RF_PHASE": 2, "FR_PHASE": 2, "FF_PHASE": 2,
     }
 
     def _second_source(self, kind: Measure | str, src2: str | None) -> str | None:
-        """The second source: ``src2`` as given, else CHAN2 for a two-source kind, else None."""
-        if src2 is None and self.MEAS_SIGNATURES.get(self._key(kind), 1) == 2:
-            return self.source_token("CHAN2")
-        return src2
+        """The second source: ``src2`` as given; CHAN2 when it is empty or a two-source kind leaves it out; else None."""
+        if src2 is None and self.MEAS_SIGNATURES.get(self._key(kind), 1) != 2:
+            return None
+        return src2 or self.source_token("CHAN2")
 
     def enable_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None):
         t = self._meas_token(kind)
