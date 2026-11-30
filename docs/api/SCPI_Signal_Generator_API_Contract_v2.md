@@ -6,7 +6,7 @@ domain: bijective_procedures
 language: en
 version: "2.0.0"
 status: current
-audience: [test, llm]
+audience: [user, codegen, test, llm]
 package: labscpi
 class_name: SignalGenerator
 facade_module: labscpi.signal_generator
@@ -18,7 +18,9 @@ description: "Specifies the public SignalGenerator API, VISA lifecycle, waveform
 # SCPI Signal Generator — Driver API Contract
 
 This document specifies the public API of the `SignalGenerator` class shipped
-by `labscpi`. A model adapter supplies the commands behind that interface.
+by `labscpi`. Procedure authors and equipment-pack tooling use it to map
+operation arguments to Python calls. A model adapter supplies the commands
+behind that interface.
 
 ---
 
@@ -163,9 +165,13 @@ and operating mode. A set operation can adjust related instrument settings.
 | `set_sweep_enabled(channel, on)` | Enable or disable sweep. |
 | `configure_burst(channel, *, count=None, phase_degrees=None)` | Set burst count and start phase. |
 | `set_burst_mode(channel, mode)` | Select `off`, `cycles`, `gated` or `infinite`. |
-| `configure_am`, `configure_fm`, `configure_pm`, `configure_sum` | Take a channel and respectively depth (%), deviation (Hz), deviation (degrees) or level (%). Optional keywords are `source="internal"`, `shape="sine"`, and `frequency_hz=None`. |
-| `configure_pwm` | Takes a channel and exactly one of `width_seconds` or `duty_percent`. Accepts the same source settings as AM. |
-| `configure_fsk`, `configure_bpsk` | Take a channel and respectively hop frequency (Hz) or phase (degrees). Optional keywords are `source="internal"`, `rate_hz=None`, and `edge="rising"`. External edges are `rising` and `falling`. |
+| `configure_am(channel, depth_percent, *, source="internal", shape="sine", frequency_hz=None)` | Set AM depth (%). |
+| `configure_fm(channel, deviation_hz, *, source="internal", shape="sine", frequency_hz=None)` | Set FM deviation (Hz). |
+| `configure_pm(channel, deviation_degrees, *, source="internal", shape="sine", frequency_hz=None)` | Set PM deviation (degrees). |
+| `configure_sum(channel, level_percent, *, source="internal", shape="sine", frequency_hz=None)` | Set SUM level (%). |
+| `configure_pwm(channel, *, width_seconds=None, duty_percent=None, source="internal", shape="sine", frequency_hz=None)` | Supply exactly one of `width_seconds` and `duty_percent`. |
+| `configure_fsk(channel, hop_hz, *, source="internal", rate_hz=None, edge="rising")` | Set FSK hop frequency (Hz). External edges are `rising` and `falling`. |
+| `configure_bpsk(channel, phase_degrees, *, source="internal", rate_hz=None, edge="rising")` | Set BPSK phase (degrees). External edges are `rising` and `falling`. |
 | `set_modulation(channel, mode)` | Select `off`, `am`, `fm`, `pm`, `pwm`, `sum`, `fsk` or `bpsk`. |
 
 Modulation sources are `internal` and `external`. For internal AM, FM, PM,
@@ -177,6 +183,8 @@ PWM, and SUM, the TG5012A accepts these shapes:
 - `prbs7`, `prbs9`, `prbs11`, `prbs15`, `prbs20`, `prbs23`
 
 For these modes, shape and frequency apply only to the internal source.
+`configure_sweep` and `configure_burst` set parameters. Use
+`set_sweep_enabled`, `set_burst_mode`, or `set_modulation` to activate the mode.
 
 ### 5.3 Trigger, sync and channel relationships
 
@@ -198,8 +206,9 @@ For these modes, shape and frequency apply only to the internal source.
 |---|---|
 | `select_arbitrary(channel, name)`, `set_arb_dc_offset(channel, volts)` | Select a built-in waveform, slot or stored name. Set the DC level with the built-in DC waveform selected. |
 | `define_arbitrary(slot, name, *, interpolate=True)`, `resize_arbitrary(slot, sample_count)` | Define or resize a slot. The TG5012A may clear adjacent slots when growing a waveform. |
-| `get_arbitrary_info(slot)`, `download_arbitrary(slot)`, `upload_arbitrary(slot, data)` | Query slot metadata, read or write waveform bytes. TG5012A slots 1–4 use two bytes per sample, high byte first. The upload must match the slot size. |
-| `save_setup(slot)`, `recall_setup(slot)`, `reset()` | Save/recall an instrument preset or restore instrument defaults. |
+| `get_arbitrary_info(slot)` | Return the instrument's slot metadata as a string. |
+| `download_arbitrary(slot)`, `upload_arbitrary(slot, data)` | Read or write `bytes`. TG5012A slots 1–4 use two bytes per sample, high byte first. The upload must match the slot size. |
+| `save_setup(slot)`, `recall_setup(slot)`, `reset()` | Write a preset to instrument memory, apply a preset, or restore instrument defaults. |
 | `capture_setup()`, `restore_setup(data)` | Read and restore an opaque, model-specific setup. |
 | `is_operation_complete()` | Query the instrument's completion status. |
 
@@ -275,8 +284,37 @@ per chassis so channel selection and the next command use the same session.
 
 ## 10. Bijection notes
 
-This contract covers the Python driver. The current grammar has no signal
-generator equipment declaration or code generation.
+### 10.1 Driver binding
+
+For an equipment declaration using this driver, the VISA bench field is
+`visa`. Generated Python can construct `SignalGenerator(visa_address=address,
+timeout_ms=timeout)`. Terminal and Bench callers can pass the address
+positionally. The TG5012A uses a VISA ASRL resource over its virtual USB COM
+port. Open the driver with `connect()` followed by `initialize()`.
+
+### 10.2 Operation arguments
+
+Use the method names, parameter names, defaults, and allowed values in §5
+when drafting DSL, schema, and emitted calls. Channel, slot, count, PRBS order,
+and pulse range arguments are integers. Enable flags are booleans. Convert
+quantities to the method's specified units before calling it. Keep channel
+indices separate from instrument memory slots.
+
+The TG5012A's supported operations appear in §§5.1–5.4. The methods in §5.5
+require model support. Raw I/O and `selftest_interface()` are diagnostic APIs.
+The equipment namespace and DSL verb names are grammar decisions.
+
+### 10.3 Output and cleanup
+
+The cleanup binding uses `off_method = "output"`. Switch off each driven
+channel with `output(channel=channel, on=False)` before releasing an owned
+session with `close()`. `output(channel=channel, on=True)` enables a main
+output. On the TG5012A a successful call reports command acceptance.
+The model has no direct output-state query.
+
+Preset recall and binary setup restore apply instrument state. Use these as
+explicit operations when exposing them in a grammar. The current grammar
+has no signal-generator equipment declaration or code generation.
 
 ## 12. Cross-references
 
