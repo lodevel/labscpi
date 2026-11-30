@@ -129,10 +129,16 @@ finally:
 ## 5. Per-method specifications
 
 Channels and slots are 1-based. The TG5012A has two output channels. Setters
-return `None`. A set operation can adjust
-related instrument settings under the instrument's own rules.
+return `None`. The generator enforces physical limits for the current waveform
+and operating mode. A set operation can adjust related instrument settings.
 
 ### 5.1 Waveform and output
+
+| Enum | Values | TG5012A support |
+|---|---|---|
+| `Waveform` | `sine`, `square`, `triangle`, `ramp`, `pulse`, `noise`, `prbs`, `arbitrary`, `dc`, `multitone` | All except `multitone`. Selecting `prbs` selects PN7. |
+| `AmplitudeUnit` | `VPP`, `VRMS`, `DBM` | All three, subject to the selected waveform and expected load. |
+| `Load` | `Load.HIGH_Z` (`high_z`) | High impedance. A numeric load in ohms is a separate input. |
 
 | Method | Behavior |
 |---|---|
@@ -145,8 +151,8 @@ related instrument settings under the instrument's own rules.
 | `set_output_polarity(channel, mode)`, `output(channel, on)` | Set `normal` or `inverted` polarity and enable or disable the main output. |
 | `set_phase(channel, degrees)`, `set_square_duty_cycle(channel, percent)`, `set_ramp_symmetry(channel, percent)` | Set phase or waveform symmetry. |
 | `set_pulse_width`, `set_pulse_delay`, `set_pulse_rise_time`, `set_pulse_fall_time` | Each takes `(channel, seconds)`. |
-| `set_pulse_duty_cycle(channel, percent)`, `set_pulse_edge_range(channel, range_index)` | Set pulse duty cycle and the instrument's edge-time range. |
-| `set_prbs_pattern(channel, polynomial)`, `set_prbs_bit_rate(channel, bits_per_second)`, `set_prbs_edge_time(channel, seconds)` | Set PRBS pattern and timing. |
+| `set_pulse_duty_cycle(channel, percent)`, `set_pulse_edge_range(channel, range_index)` | Set pulse duty cycle and the edge-time range. The TG5012A accepts indices `1`, `2`, and `3`. |
+| `set_prbs_pattern(channel, polynomial)`, `set_prbs_bit_rate(channel, bits_per_second)`, `set_prbs_edge_time(channel, seconds)` | Set PRBS pattern and timing. The TG5012A accepts polynomial orders `7`, `9`, `11`, `15`, `20`, and `23`. |
 | `set_noise_enabled(channel, on)`, `set_noise_levels(channel, noise_percent, waveform_percent)` | Add noise to the carrier and set both levels. |
 
 ### 5.2 Sweep, burst and modulation
@@ -157,10 +163,20 @@ related instrument settings under the instrument's own rules.
 | `set_sweep_enabled(channel, on)` | Enable or disable sweep. |
 | `configure_burst(channel, *, count=None, phase_degrees=None)` | Set burst count and start phase. |
 | `set_burst_mode(channel, mode)` | Select `off`, `cycles`, `gated` or `infinite`. |
-| `configure_am`, `configure_fm`, `configure_pm`, `configure_sum` | Take a channel and respectively depth (%), deviation (Hz), deviation (degrees) or level (%). Optional keywords are `source`, `shape` and `frequency_hz`. |
-| `configure_pwm` | Takes a channel and either `width_seconds` or `duty_percent`. Accepts the same source settings as AM. |
-| `configure_fsk`, `configure_bpsk` | Take a channel and respectively hop frequency (Hz) or phase (degrees). Optional keywords are `source`, `rate_hz` and `edge`. |
+| `configure_am`, `configure_fm`, `configure_pm`, `configure_sum` | Take a channel and respectively depth (%), deviation (Hz), deviation (degrees) or level (%). Optional keywords are `source="internal"`, `shape="sine"`, and `frequency_hz=None`. |
+| `configure_pwm` | Takes a channel and exactly one of `width_seconds` or `duty_percent`. Accepts the same source settings as AM. |
+| `configure_fsk`, `configure_bpsk` | Take a channel and respectively hop frequency (Hz) or phase (degrees). Optional keywords are `source="internal"`, `rate_hz=None`, and `edge="rising"`. External edges are `rising` and `falling`. |
 | `set_modulation(channel, mode)` | Select `off`, `am`, `fm`, `pm`, `pwm`, `sum`, `fsk` or `bpsk`. |
+
+Modulation sources are `internal` and `external`. For internal AM, FM, PM,
+PWM, and SUM, the TG5012A accepts these shapes:
+
+- `sine`, `square`, `triangle`, `ramp_up`, `ramp_down`, `noise`, `dc`, `sinc`,
+  `exponential_rise`, `logarithmic_rise`
+- `arb1`, `arb2`, `arb3`, `arb4`
+- `prbs7`, `prbs9`, `prbs11`, `prbs15`, `prbs20`, `prbs23`
+
+For these modes, shape and frequency apply only to the internal source.
 
 ### 5.3 Trigger, sync and channel relationships
 
@@ -174,7 +190,7 @@ related instrument settings under the instrument's own rules.
 | `set_sync_role(role)`, `align_phase()` | Set `independent`, `master` or `slave` role and align channel phases. |
 | `set_tracking(mode)` | Select `off`, `equal` or `inverted` tracking. |
 | `set_output_coupling(on)`, `set_amplitude_coupling(on)` | Couple output toggling or amplitude. |
-| `set_frequency_coupling(on, *, ratio=None, offset_hz=None, pulse=False)` | Configure carrier or pulse frequency coupling by ratio or offset. |
+| `set_frequency_coupling(on, *, ratio=None, offset_hz=None, pulse=False)` | Configure carrier or pulse frequency coupling. Supply at most one of `ratio` and `offset_hz`. |
 
 ### 5.4 Arbitrary waveforms and stores
 
@@ -186,6 +202,12 @@ related instrument settings under the instrument's own rules.
 | `save_setup(slot)`, `recall_setup(slot)`, `reset()` | Save/recall an instrument preset or restore instrument defaults. |
 | `capture_setup()`, `restore_setup(data)` | Read and restore an opaque, model-specific setup. |
 | `is_operation_complete()` | Query the instrument's completion status. |
+
+For `select_arbitrary`, the TG5012A accepts `ARB1` through `ARB4`, a stored
+name, or a built-in shape. The built-in names are `DC`, `SINC`, `EXPRISE`,
+`LOGRISE`, `RAMPUP`, `RAMPDN`, `TRIANG`, and `SQUARE`. Slot and built-in
+names are case-insensitive. Both `define_arbitrary` and `select_arbitrary`
+reject double quotes, semicolons, and line breaks in names.
 
 ### 5.5 Model-dependent operations
 
