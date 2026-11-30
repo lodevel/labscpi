@@ -43,9 +43,8 @@ class KeysightScope(BrandAdapter):
             self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None
         ):
             t = self._meas_token(kind)
-            need_two = self.MEAS_SIGNATURES.get(t, 1) == 2 or src2 is not None
-            if need_two and not src2:
-                src2 = "CHAN2"
+            src2 = self._second_source(kind, src2)
+            need_two = src2 is not None
 
             q = (
                 f":MEASure:{t} {src},{src2}"
@@ -63,9 +62,8 @@ class KeysightScope(BrandAdapter):
             self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None
         ) -> float:
             t = self._meas_token(kind)
-            need_two = self.MEAS_SIGNATURES.get(t, 1) == 2 or src2 is not None
-            if need_two and not src2:
-                src2 = "CHAN2"
+            src2 = self._second_source(kind, src2)
+            need_two = src2 is not None
 
             q = (
                 f":MEASure:{t}? {src},{src2}"

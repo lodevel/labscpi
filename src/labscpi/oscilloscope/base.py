@@ -616,11 +616,16 @@ class BaseAdapter:
         "RR_PHASE": 2, "RF_PHASE": 2, "FR_PHASE": 2, "FF_PHASE": 2,
     }
 
+    def _second_source(self, kind: Measure | str, src2: str | None) -> str | None:
+        """The second source: ``src2`` as given, else CHAN2 for a two-source kind, else None."""
+        if src2 is None and self.MEAS_SIGNATURES.get(self._key(kind), 1) == 2:
+            return self.source_token("CHAN2")
+        return src2
+
     def enable_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None):
         t = self._meas_token(kind)
-        need_two = self.MEAS_SIGNATURES.get(t, 1) == 2 or src2 is not None
-        if need_two and not src2:
-            src2 = "CHAN2"
+        src2 = self._second_source(kind, src2)
+        need_two = src2 is not None
         forms_1 = (
             f":MEAS:ITEM {t},{src}",
             f":MEAS:{t} {src}",
@@ -642,10 +647,8 @@ class BaseAdapter:
 
     def get_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> float:
         t = self._meas_token(kind)
-        need = self.MEAS_SIGNATURES.get(t, 1)
-        two = (need == 2) or (src2 is not None)
-        if two and not src2:
-            src2 = "CHAN2"
+        src2 = self._second_source(kind, src2)
+        two = src2 is not None
         forms_1 = (
             f":MEAS:ITEM? {t},{src}",
             f":MEAS:{t}? {src}",

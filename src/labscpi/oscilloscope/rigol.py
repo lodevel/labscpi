@@ -65,11 +65,10 @@ class RigolScope(BrandAdapter):
 
 
     def enable_measure_stats(self, on: bool = True) -> None:
-        for cmd in (":MEASure:STATistic:DISPlay ON"):
-            try:
-                self.s.write(cmd if on else cmd.replace("ON","OFF")); return
-            except Exception: continue
-        raise NotSupportedError("measure stats toggle not supported")
+        try:
+            self.s.write(f":MEASure:STATistic:DISPlay {self._bstr(on)}")
+        except Exception as e:
+            raise NotSupportedError(f"measure stats toggle not supported: {e}")
 
     def menu_off(self) -> None:
         try:
