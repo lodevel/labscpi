@@ -1,9 +1,16 @@
 # labscpi
 
 Python drivers for SCPI bench instruments: power supplies (`psu_scpi`), electronic loads
-(`eload_scpi`) and oscilloscopes (`oscilloscope`). Each one asks the instrument `*IDN?` and
+(`eload_scpi`), oscilloscopes (`oscilloscope`) and signal generators (`signal_generator`).
+Each one asks the instrument `*IDN?` and
 picks the adapter for its brand and model, with a generic SCPI fallback. What every driver
 offers is written in `docs/api/`. MIT licence (`LICENSE`).
+
+## 2.1.2
+
+- Includes the [signal generator driver and API contract](docs/api/SCPI_Signal_Generator_API_Contract_v2.md),
+  with an AIM-TTi adapter, a single-channel generic fallback, and an interface self-test.
+- Keeps the direct scope API and removes the legacy measurement and screenshot wrappers.
 
 ## 2.0.13
 

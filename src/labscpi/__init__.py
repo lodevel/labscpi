@@ -1,10 +1,11 @@
-__version__ = "2.0.13"
+__version__ = "2.1.2"
 
 from .oscilloscope_scpi import (
     Oscilloscope, Measure, ChannelUnit, TriggerSweepMode, MathOperator,
 )
 from .psu_scpi import PowerSupply
 from .eload_scpi import ElectronicLoad
+from .signal_generator import SignalGenerator
 
 
 def close_resource_manager() -> None:
@@ -33,6 +34,6 @@ def close_resource_manager() -> None:
 
 __all__ = [
     "Oscilloscope","Measure","ChannelUnit","TriggerSweepMode","MathOperator",
-    "PowerSupply","ElectronicLoad",
+    "PowerSupply","ElectronicLoad","SignalGenerator",
     "close_resource_manager",
 ]
