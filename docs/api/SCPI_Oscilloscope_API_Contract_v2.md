@@ -70,7 +70,7 @@ Breaking signature changes are MAJOR-version events.
 
 ### 1.5 What this doc does NOT cover
 
-- The canonical text grammar that maps procedure steps to method calls. See `SCPI_Oscilloscope_Text_Procedure_v2.md` (labscpi_pack rules 2.0.1), "Step syntax overview" and the per-op sections after it.
+- The canonical text grammar that maps procedure steps to method calls. See `SCOPE_Text_Procedure_v2.md` (labscpi_pack rules 2.0.1), "Step syntax overview" and the per-op sections after it.
 - The substitution rules that turn inventory entries into module-level constants. 
 - The lifecycle scaffolding. 
 - The per-op AST template registry.
@@ -676,7 +676,7 @@ Methods like `get_channel_scale`, `get_trigger_sweep`, `get_trigger_status`, `se
 
 ## 12. Cross-references
 
-- `SCPI_Oscilloscope_Text_Procedure_v2.md` (labscpi_pack rules 2.0.1) — the authoring rules for the canonical text whose steps codegen turns into these method calls; its closed list of measurement kinds with their quantities, and its units.
+- `SCOPE_Text_Procedure_v2.md` (labscpi_pack rules 2.0.1) — the authoring rules for the canonical text whose steps codegen turns into these method calls; its closed list of measurement kinds with their quantities, and its units.
 - Sibling: `SCPI_PSU_API_Contract_v2.md` — the parallel API contract for the `psu` type.
 - Sibling: `SCPI_Electronic_Load_API_Contract_v2.md` — the parallel API contract for the `eload` type.
 - Legacy: `labscpi_SCOPE_CODEGEN_client_usage.md` v1.x — the predecessor doc this one replaces.
