@@ -235,7 +235,7 @@ def test_a_measure_source_named_math_reaches_the_adapter_in_its_spelling():
     calls = []
     sc._adapter.enable_measure = lambda kind, src, src2=None: calls.append((kind, src, src2))
     sc._adapter.measure_stats = lambda kind, src: calls.append((kind, src)) or {}
-    sc.enable_measurement(ref=1, kind="RR_DELAY", source_channel="MATH2", source_channel_2="CHAN6")
+    sc.enable_measure(kind="RR_DELAY", src="MATH2", src2="CHAN6")
     sc.measure_stats("VPP", "MATH3")
     assert calls == [("RR_DELAY", "FUNCtion2", "CHAN6"), ("VPP", "FUNCtion3")]
 

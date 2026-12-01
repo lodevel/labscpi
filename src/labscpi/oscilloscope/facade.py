@@ -412,59 +412,6 @@ class Oscilloscope:
         self.stop()
 
     @require_connected
-    def save_screenshot(self, filename: str, label: Optional[str] = None) -> None:
-        """v2 spec wrapper: write `screenshot_png()` bytes to `filename`.
-
-        `label` is informational (the bijective evidence record carries it
-        separately); accepted here so the codegen call signature matches.
-        """
-        del label  # informational only; carried by the codegen evidence dict
-        png = self.screenshot_png()
-        with open(filename, "wb") as f:
-            f.write(png)
-
-    @require_connected
-    def enable_measurement(
-        self,
-        ref: "int | str",
-        kind: "Measure | str",
-        source_channel: str,
-        source_channel_2: Optional[str] = None,
-    ) -> None:
-        """v2 spec wrapper: associate a measurement ref with (kind, source[, source_2]).
-
-        v2 codegen assigns ref ids to scope measurements in the procedure, a
-        number (`{3}`) or a name (`{Vout}`, `{Vrail[3]}`), and later reads them
-        back by ref; `3` and `"3"` are the same ref. The underlying `enable_measure`
-        doesn't know about refs; we maintain a per-instance ref→(kind, src, src2)
-        tuple so `read_measurement(ref)` can route to `get_measure(kind, src, src2=...)`.
-
-        For dual-source kinds (DELAY, PHASE), pass `source_channel_2`; the
-        underlying SCPI driver routes it to the adapter's `src2` parameter.
-        """
-        if not hasattr(self, "_v2_meas_refs"):
-            self._v2_meas_refs: dict[str, tuple] = {}
-        self._v2_meas_refs[str(ref)] = (kind, source_channel, source_channel_2)
-        self.enable_measure(kind, src=source_channel, src2=source_channel_2)
-
-    @require_connected
-    def read_measurement(self, ref: "int | str") -> float:
-        """v2 spec wrapper: read the measurement bound to `ref`.
-
-        Looks up the (kind, source, source_2) tuple registered by
-        `enable_measurement` and delegates to `get_measure`. Raises KeyError
-        if `ref` was not previously enabled — codegen-side authoring bug.
-        """
-        if not hasattr(self, "_v2_meas_refs") or str(ref) not in self._v2_meas_refs:
-            raise KeyError(
-                f"read_measurement({ref}): no enable_measurement call preceded "
-                f"this read. Codegen should always emit enable_measurement before "
-                f"read_measurement for the same ref."
-            )
-        kind, src, src2 = self._v2_meas_refs[str(ref)]
-        return self.get_measure(kind, src=src, src2=src2)
-
-    @require_connected
     def wait_for_single_acq_complete(self, timeout_ms: int = 10000) -> bool:
         import time
         deadline = time.monotonic() + timeout_ms / 1000.0

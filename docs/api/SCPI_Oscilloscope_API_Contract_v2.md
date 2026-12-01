@@ -4,7 +4,7 @@ title: SCPI Oscilloscope — Driver API Contract
 type: api_contract
 domain: bijective_procedures
 language: en
-version: "2.0.0"
+version: "2.0.13"
 status: current
 audience: [validator, codegen, test, llm]
 package: labscpi
@@ -18,18 +18,16 @@ related:
  - equipment-and-inventory-v2
  - helpers-api-contract-v2
  - lifecycle-and-cleanup-v2
-description: "Specifies the public API of the Oscilloscope driver class: constructor signature, lifecycle, the methods the labscpi pack's generated code and device declaration call (§2), the underlying labscpi methods the v2 wrappers delegate to, logging behavior, multi-instance naming, and the v2 stability promise."
+description: "Specifies the Oscilloscope driver API used by the labscpi pack's device declaration and generated procedures."
 ---
 
 # SCPI Oscilloscope — Driver API Contract
 
-This document specifies the **stable public API** of the `Oscilloscope` class shipped by the `labscpi` package, as consumed by the labscpi pack for v2.0.0 `scope.*` ops. The pack declares how the platform creates, opens, resets and closes an instance (its `rules_index.json` `devices.scope`), and its code generation (`scope_codegen.py`) emits calls to a fixed set of methods on it. The signatures listed here are part of the v2.0.0 driver API contract: any incompatible change requires bumping the pack version (`labscpi@2.1.0` or higher) and re-pinning every procedure's `meta.labscpi_pack` field.
+This document covers the `Oscilloscope` API in labscpi 2.0.13 used by the labscpi pack. The `devices.scope` declaration in `rules_index.json` controls the lifecycle. `scope_codegen.py` generates the scope step calls.
 
 This is a **contract** document, not an implementation guide. The implementation lives in `labscpi.oscilloscope.facade.Oscilloscope` and is exercised by the library's tests under `tests/`. The implementation MAY change freely within the v2.x series provided the contract here continues to hold.
 
-> **Scope of this contract.** Only the methods the pack calls are part of the v2.0.0 API contract (§2). The class exposes a wider developer API (readbacks such as `get_channel_scale` / `get_trigger_sweep` / `get_trigger_status`, `set_math_source`, `set_math_operator`, `screenshot_png`, `force_acquisition_stop`, `selftest_interface`, etc.) that generated code does not call. Those methods may evolve at the implementer's discretion within v2.x; this doc neither pins nor versions them.
-
-> **Note on the wrapper layer.** `enable_measurement`, `read_measurement`, `save_screenshot`, `wait_acquisition_complete` and `force_acquisition_stop` are thin wrappers defined on the class itself (`facade.py`, "v2.0.0 bijective spec wrapper methods") over `enable_measure`, `get_measure`, `screenshot_png`, `wait_for_single_acq_complete` and `stop` respectively. §2.2 and §5 cross-reference the underlying method per wrapper.
+> **Scope of this contract.** §2 lists the methods the pack uses. The wider developer API (§10.4) is not part of this contract.
 
 ---
 
@@ -55,18 +53,11 @@ The package `__init__` (`labscpi/__init__.py`) re-exports `Oscilloscope` with `M
 
 ### 1.3 Pack version coupling
 
-The class ships in `labscpi` 2.0.x (since `labscpi@2.0.0`).
+The bundle ships the pack and its driver together. A procedure's `labscpi_pack` Meta pin names the pack's rules version, not the driver wheel version.
 
 ### 1.4 Stability promise
 
-For the lifetime of v2.0.0 of this pack:
-
-- No method signature listed in §2 may be removed or have its parameter list narrowed.
-- No method may change its return type.
-- New keyword-only parameters MAY be added with safe defaults (additive change).
-- Method names listed in §2 are reserved.
-
-Breaking signature changes are MAJOR-version events.
+Generate procedures with the pack that the project uses. When switching to this release, regenerate scope procedures written by older packs.
 
 ### 1.5 What this doc does NOT cover
 
@@ -81,7 +72,7 @@ Breaking signature changes are MAJOR-version events.
 
 ## 2. Class API summary
 
-The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.0 — its device declaration (create, open, reset, set_timeout, raw, identify, close) and its generated code. Where the Purpose column names "Grammar", those are the values the procedure grammar writes; the driver accepts more where said.
+The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.13 — its device declaration (create, open, reset, set_timeout, raw, identify, close) and its generated code. Where the Purpose column names "Grammar", those are the values the procedure grammar writes; the driver accepts more where said.
 
 | Entry point | Signature | Purpose |
 |---|---|---|
@@ -96,9 +87,6 @@ The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.0 — its de
 | `enable_measure` | `(kind: Measure \| str, src: str = "CHAN1", src2: str \| None = None)` | The generated `Measure` step enables its measurement, then calls `get_measure` with the same kind and sources. |
 | `get_measure` | `(kind: Measure \| str, src: str = "CHAN1", src2: str \| None = None) -> float` | Reads the measurement in the kind's unit (see §5.7). |
 | `screenshot_png` | `() -> bytes` | The generated `Save … screenshot` step writes these PNG bytes, then records the file as evidence. |
-| `enable_measurement` | `(ref: int \| str, kind: str \| Measure, source_channel: str, source_channel_2: str \| None = None) -> None` | Arm a measurement under a `{ref}` slot. Legacy wrapper; not called by current generated code. |
-| `read_measurement` | `(ref: int \| str) -> float` | Read the value for the previously-enabled `{ref}`. Legacy wrapper; not called by current generated code. |
-| `save_screenshot` | `(filename: str, label: str \| None = None) -> None` | Capture a screenshot and write it to `filename` (relative to cwd). Legacy wrapper; not called by current generated code. |
 | `close` | `() -> None` | Release the VISA session. Idempotent. |
 | `set_channel_scale` | `(ch: int, v_per_div: float, *, math: bool = False) -> None` | Maps `scope.configure_channel.scale_v_per_div`. `math=True`: math channel `ch` (`channel_type` math). |
 | `set_channel_offset` | `(ch: int, volts: float, *, math: bool = False) -> None` | Maps `scope.configure_channel.offset_v`. `math=True`: math channel `ch`. The offset is the voltage at the screen centre on every model (a model whose own offset moves the trace, Rigol, has its sign flipped). |
@@ -126,7 +114,7 @@ The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.0 — its de
 | `write_raw` | `(cmd: str) -> None` | Maps `scope.write_raw`, and the declaration's raw write. |
 | `query_raw` | `(cmd: str) -> str` | Maps `scope.query_raw`, the declaration's raw query and `identify` (`*IDN?`). |
 
-Generated code does NOT emit any other method name on an `Oscilloscope` instance. Generated calls pass every argument by keyword (`ch=`, `v_per_div=`, `ref=`, `timeout_ms=`, `filename=`, `cmd=` …); the declaration passes `visa_address` and `set_timeout`'s value positionally.
+Generated code does NOT emit any other method name on an `Oscilloscope` instance. Generated calls pass every argument by keyword (`ch=`, `v_per_div=`, `src=`, `timeout_ms=`, `cmd=` …); the declaration passes `visa_address` and `set_timeout`'s value positionally.
 
 ### 2.1 Wiring check
 
@@ -141,9 +129,6 @@ The v2 wrappers delegate to these methods of the same class:
 | `single` | `single()` | Direct one-to-one. |
 | `wait_acquisition_complete(timeout_ms=...)` | `wait_for_single_acq_complete(timeout_ms=...) -> bool` | Underlying returns `bool`; the wrapper raises `RuntimeError` on `False`, which ends the run as an ERROR. The forced path of `scope.acquire` calls the underlying method itself. |
 | `force_acquisition_stop()` | `stop()` | Underlying SCPI is `:STOP`. Not called by generated code (`scope.stop` calls `stop()`). |
-| `enable_measurement(ref, kind, source_channel, source_channel_2=None)` | `enable_measure(kind, src=source_channel, src2=source_channel_2)` | Underlying ignores `ref`; the wrapper records the (kind, src, src2) tuple under `str(ref)` for later read. |
-| `read_measurement(ref)` | `get_measure(kind, src=source_channel, src2=source_channel_2) -> float` | Underlying re-issues the SCPI query each call; the wrapper resolves `ref` to the previously-recorded (kind, src, src2) tuple and delegates. |
-| `save_screenshot(filename, label=None)` | `screenshot_png() -> bytes` | Underlying returns raw PNG bytes; the wrapper writes them to `filename` and discards `label` (generated code records the evidence with `res.add_evidence(...)`). |
 | `close` | `close()` | Direct one-to-one. |
 | `connect`, `initialize` | identical | Direct one-to-one. |
 
@@ -361,20 +346,19 @@ With `force_on_timeout=False`, `acquire` calls `wait_acquisition_complete` (whic
 
 `force_acquisition_stop()` is an alias of `stop()` (`:STOP`): the scope stops and keeps the frame it has. Generated code does not call it (the forced path forces a trigger instead; `scope.stop` calls `stop()`). **Returns** `None`. **Raises** as per §5.1.
 
-### 5.4 `enable_measurement`
+### 5.4 `enable_measure`
 
 ```python
-def enable_measurement(self, ref: int | str, kind: str | Measure, source_channel: str, source_channel_2: str | None = None) -> None: ...
+def enable_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> None: ...
 ```
 
-Arm a measurement of `kind` on `source_channel` (plus `source_channel_2` for dual-source kinds), recording it under the `ref` slot so a subsequent `read_measurement(ref)` returns its value.
+Enable a measurement of `kind` on `src` (and `src2` for dual-source kinds). The generated test owns the reading reference.
 
 | Parameter | Type | Notes |
 |---|---|---|
-| `ref` | int \| str | The measurement id this binds: a number (`{3}`) or a name (`{Vout}`, `{Vrail[3]}`). Stored as `str(ref)`, so `3` and `"3"` are the same ref. Used by `read_measurement(ref)` to identify which (kind, channel[, channel_2]) to query. |
 | `kind` | str \| `Measure` | One of the 23 `Measure` tokens (§5.7): `VPP`, `VMAX`, `VMIN`, `TOP`, `BASE`, `AVG`, `RMS`, `FREQ`, `PERIOD`, `RISE`, `FALL`, `PDUTY`, `NDUTY`, `PWID`, `NWID`, `RR_DELAY`, `RF_DELAY`, `FR_DELAY`, `FF_DELAY`, `RR_PHASE`, `RF_PHASE`, `FR_PHASE`, `FF_PHASE` (any case). Bare `DELAY` / `PHASE` are not tokens: they raise `NotSupportedError` (`unknown measure kind`). The 8 edge-locked variants use Rigol-native SCPI tokens (`RRDelay`/.../`FFPHase`) as the cross-vendor default; Keysight sends all four delays as `DELay` and all four phases as `PHASe`, R&S all delays as `DEL` (with `:DELay:SLOPe` set from the two edges) and all phases as `PHASe`. First letter = source-1 edge, second = source-2 edge (R=rising, F=falling). |
-| `source_channel` | str | `CHAN<n>` or `MATH<n>` (any n >= 1). The adapter turns it into its own token (e.g. Keysight `FUNCtion<n>` for `MATH<n>`, R&S `CH<n>` / `MA<n>`, bare `MATH` on a one-math model); other text is sent as given. For dual-source kinds, this is the primary / source-1 channel. |
-| `source_channel_2` | str \| None | The second channel of a dual-source (edge-locked) kind. Generated code always passes it for the eight edge-locked kinds. Left out with one of those kinds, the generic / Rigol / Keysight adapters use `CHAN2` (the kinds listed in `MEAS_SIGNATURES`): generic / Rigol `:MEAS:ITEM RRDelay,CHAN1,CHAN2`, Keysight `:MEASure:DELay CHAN1,CHAN2`. R&S supplies no default: its measurement place's `:SOURce` is `CH1` alone, and the reading is the instrument's answer to that. Given with a single-source kind, the two-source command form is sent (the driver does not refuse it; the grammar never writes it). Same forms as `source_channel`. |
+| `src` | str | `CHAN<n>` or `MATH<n>` (any n >= 1). The adapter turns it into its own token (e.g. Keysight `FUNCtion<n>` for `MATH<n>`, R&S `CH<n>` / `MA<n>`, bare `MATH` on a one-math model); other text is sent as given. For dual-source kinds, this is the primary / source-1 channel. |
+| `src2` | str \| None | The second channel of a dual-source (edge-locked) kind. Generated code always passes it for the eight edge-locked kinds. Left out with one of those kinds, the generic / Rigol / Keysight adapters use `CHAN2` (the kinds listed in `MEAS_SIGNATURES`): generic / Rigol `:MEAS:ITEM RRDelay,CHAN1,CHAN2`, Keysight `:MEASure:DELay CHAN1,CHAN2`. R&S supplies no default: its measurement place's `:SOURce` is `CH1` alone, and the reading is the instrument's answer to that. Given with a single-source kind, the two-source command form is sent (the driver does not refuse it; the grammar never writes it). Same forms as `src`. |
 
 **Returns** `None` on success. **Raises** as per §5.1, plus `NotSupportedError` for an unknown kind or when the instrument accepts none of the adapter's command forms.
 
@@ -388,24 +372,19 @@ Arm a measurement of `kind` on `source_channel` (plus `source_channel_2` for dua
      scope.enable_measure(kind='RR_DELAY', src='CHAN1', src2='CHAN2')
 ```
 
-**Underlying labscpi.** The labscpi class exposes `enable_measure(kind, src="CHAN1", src2=None)`. The generic adapter tries `:MEAS:ITEM <token>,<src>[,<src2>]`, then `:MEAS:<token> <src>[,<src2>]`, then `:MEAS:<token> <src>[,<src2>],DEF,DEF`, and keeps the first the instrument accepts (Rigol inherits this with its own tokens, e.g. `:MEAS:ITEM VAVG,CHAN1`); Keysight sends `:MEASure:<token> <src>[,<src2>]`; R&S sets up one of its eight measurement places (`:MEASurement<m>:MAIN`, `:SOURce`, `:TIMeout:AUTO ON`, `:ENABle ON`), taken in turn. The wrapper adds the `ref` parameter and records the `(kind, src, src2)` tuple in a per-instance dict (before the instrument call) so `read_measurement(ref)` knows which to query. The `ref` is a wrapper-side concept — the SCPI command itself does not see the ref.
+**Underlying labscpi.** The labscpi class exposes `enable_measure(kind, src="CHAN1", src2=None)`. The generic adapter tries `:MEAS:ITEM <token>,<src>[,<src2>]`, then `:MEAS:<token> <src>[,<src2>]`, then `:MEAS:<token> <src>[,<src2>],DEF,DEF`, and keeps the first the instrument accepts (Rigol inherits this with its own tokens, e.g. `:MEAS:ITEM VAVG,CHAN1`); Keysight sends `:MEASure:<token> <src>[,<src2>]`; R&S sets up one of its eight measurement places (`:MEASurement<m>:MAIN`, `:SOURce`, `:TIMeout:AUTO ON`, `:ENABle ON`), taken in turn.
 
-### 5.5 `read_measurement`
+### 5.5 `get_measure`
 
 ```python
-def read_measurement(self, ref: int | str) -> float: ...
+def get_measure(self, kind: Measure | str, src: str = "CHAN1", src2: str | None = None) -> float: ...
 ```
 
-Read the current value of the measurement previously enabled under `ref`.
-
-| Parameter | Type | Notes |
-|---|---|---|
-| `ref` | int \| str | The same `ref` passed to `enable_measurement(ref, ...)` earlier (`3` and `"3"` are the same ref). |
+Query the current value for the same kind and sources as in §5.4. Each call reads a fresh value from the instrument.
 
 **Returns** the measurement value as a Python `float` in the kind's unit (§5.7). The driver does not return a unit; generated code records the value with the kind's unit. SCPI's "no value" (9.9E37 and above) is returned as `NaN`.
 
 **Raises:**
-- `KeyError` if `read_measurement(ref)` is called without a prior `enable_measurement(ref, ...)` on this instance. The run's handler catches it.
 - Generic adapter (and Rigol): `NotSupportedError` when the instrument answers none of its query forms with a number — it swallows each form's error (`SCPIError`, `VisaIOError`, a reply with no number) and tries the next.
 - Keysight: `NotSupportedError` for any failure of its one query (the error is wrapped).
 - R&S: nothing is wrapped — `SCPIError` (an instrument error, or a `:RESult?` reply with no number), `NotSupportedError` (a failed command answered with an unsupported-command error, §7.2) or `pyvisa.errors.VisaIOError` propagate as raised, from the query or from setting up the measurement place again.
@@ -419,23 +398,17 @@ Read the current value of the measurement previously enabled under `ref`.
 
 The `float(...)` wrapper is intentional — the labscpi return is already a float, but the wrapper guarantees the type at the driver-call boundary.
 
-**Underlying labscpi.** The labscpi class exposes `get_measure(kind, src="CHAN1", src2=None) -> float`. The generic adapter tries `:MEAS:ITEM? <token>,<src>[,<src2>]`, then `:MEAS:<token>? <src>[,<src2>]`, then the `,DEF,DEF` form (a Rigol average: `:MEAS:ITEM? VAVG,CHAN1`); Keysight queries `:MEASure:<token>? <src>[,<src2>]`; R&S reads its measurement place's `:RESult?`. The wrapper takes a `ref`, looks up the recorded `(kind, src, src2)` tuple, and delegates. It re-issues the SCPI query each call (no client-side caching); this is intentional so multiple `read_measurement(ref)` calls in different steps see fresh values.
+**Underlying labscpi.** The labscpi class exposes `get_measure(kind, src="CHAN1", src2=None) -> float`. The generic adapter tries `:MEAS:ITEM? <token>,<src>[,<src2>]`, then `:MEAS:<token>? <src>[,<src2>]`, then the `,DEF,DEF` form (a Rigol average: `:MEAS:ITEM? VAVG,CHAN1`); Keysight queries `:MEASure:<token>? <src>[,<src2>]`; R&S reads its measurement place's `:RESult?`.
 
-### 5.6 `save_screenshot`
+### 5.6 `screenshot_png`
 
 ```python
-def save_screenshot(self, filename: str, label: Optional[str] = None) -> None: ...
+def screenshot_png(self) -> bytes: ...
 ```
 
-Capture a screenshot from the scope and write it to `filename`.
+Capture the screen and return its PNG bytes. The generated test, not the driver, owns the filename and evidence label.
 
-| Parameter | Type | Notes |
-|---|---|---|
-| `filename` | str | Output filename. Path is relative to the test cwd (typically the test folder). The driver writes the file using the captured PNG bytes; the file is created or overwritten. |
-| `label` | str \| None | Optional label for evidence cross-reference. The driver discards it (no metadata write in the PNG); generated code records the evidence itself with `res.add_evidence(label=..., path=..., meas_id=...)`. |
-
-**Returns** `None` on success. **Raises** as per §5.1, plus:
-- `OSError` on file write failure (e.g. read-only filesystem, permission denied, disk full). Propagates uncaught — the run's handler catches it and the test ends with the exception recorded.
+**Raises** as per §5.1. A failure writing the image is an `OSError` in the generated test, not a driver error.
 
 **Generated call site** (`scope.screenshot`):
 
@@ -452,9 +425,9 @@ Capture a screenshot from the scope and write it to `filename`.
 
 The generated code writes the file. The `res.add_evidence(...)` line follows the remote and manual branches (label: the step's label, else the file name).
 
-**Underlying labscpi.** The labscpi class exposes `screenshot_png() -> bytes`. The generic adapter (Rigol inherits it) reads an IEEE block from `:DISPlay:DATA? PNG,SCReen,ON`, then `:DISP:DATA? PNG,SCREEN,ON`, then `:DISP:DATA? PNG`, falling back to `:HCOPy:DEVice:LANGuage PNG` + `:HCOPy:IMMediate` and a raw read; Keysight reads `:DISP:DATA? PNG`; R&S sends `:HCOP:DEV:LANG PNG` + `:HCOP:IMM` and reads the raw reply. The wrapper calls `screenshot_png()`, writes the bytes to `filename`, and discards `label`.
+**Underlying labscpi.** The labscpi class exposes `screenshot_png() -> bytes`. The generic adapter (Rigol inherits it) reads an IEEE block from `:DISPlay:DATA? PNG,SCReen,ON`, then `:DISP:DATA? PNG,SCREEN,ON`, then `:DISP:DATA? PNG`, falling back to `:HCOPy:DEVice:LANGuage PNG` + `:HCOPy:IMMediate` and a raw read; Keysight reads `:DISP:DATA? PNG`; R&S sends `:HCOP:DEV:LANG PNG` + `:HCOP:IMM` and reads the raw reply.
 
-The wrapper does not hide the on-screen menu: a procedure that wants a clean image has a `scope.menu_off` step (`menu_off()`) before the screenshot.
+The driver does not hide the on-screen menu: a procedure that wants a clean image has a `scope.menu_off` step (`menu_off()`) before the screenshot.
 
 ### 5.7 Accepted tokens
 
@@ -547,13 +520,7 @@ The class is **not** thread-safe. A single `Oscilloscope` instance MUST NOT be u
 
 ### 7.5 Reentrancy
 
-`connect()`, `initialize()`, `close()`, `single()`, `wait_acquisition_complete()`, `force_acquisition_stop()`, `enable_measurement()`, `read_measurement()`, `save_screenshot()` are NOT safe to call recursively from a signal handler.
-
-### 7.6 Per-instance measurement registry
-
-The wrapper layer (per §2.2) maintains a per-instance dict mapping `str(ref) → (kind, source_channel, source_channel_2)`. The dict is populated by `enable_measurement(ref, kind, source_channel, source_channel_2=None)` (a second call for the same ref replaces the entry) and queried by `read_measurement(ref)`. The dict is per-instance: if a procedure has two scope ids, each has its own registry. For single-source kinds `source_channel_2` is `None`; for dual-source kinds it carries the second channel.
-
-The dict is private (`_v2_meas_refs`); callers do not enumerate or mutate it. It is NOT reset by `close()`: a ref enabled before a close still reads after a re-connect, the instrument answering for its own current measurement set-up (a `reset()` clears that on the instrument, and on an R&S the measurement places the adapter kept).
+`connect()`, `initialize()`, `close()`, `single()`, `wait_acquisition_complete()`, `force_acquisition_stop()`, `enable_measure()`, `get_measure()`, `screenshot_png()` are NOT safe to call recursively from a signal handler.
 
 ---
 
@@ -638,9 +605,9 @@ Future spec revisions may add a scope-disarm switch-off if it becomes safety-rel
 | `wait_acquisition_complete` | `RuntimeError` (timeout), `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | |
 | `wait_for_single_acq_complete` | `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | A timeout returns `False`. |
 | `acquire` | as `wait_acquisition_complete` | Forcing: only a timeout after the forced trigger raises. |
-| `enable_measurement` | `NotSupportedError` (unknown kind, no form accepted), `NotConnectedError`, `SCPIError` (R&S), `pyvisa.errors.VisaIOError` | |
-| `read_measurement` | `KeyError` (missing ref), `NotSupportedError` (no form answered), `NotConnectedError`; on R&S also `SCPIError`, `pyvisa.errors.VisaIOError` | Generic / Rigol / Keysight wrap instrument errors into `NotSupportedError`; R&S does not (§5.5). |
-| `save_screenshot` | `OSError` (file write), `NotConnectedError`, `SCPIError`, `NotSupportedError`, `pyvisa.errors.VisaIOError` | |
+| `enable_measure` | `NotSupportedError` (unknown kind, no form accepted), plus as `single` | |
+| `get_measure` | `NotSupportedError` (no form answered), `NotConnectedError`; on R&S also `SCPIError`, `pyvisa.errors.VisaIOError` | See §5.5. |
+| `screenshot_png` | As `single` | |
 | `set_trigger`, `set_trigger_sweep`, `set_channel_units`, `set_math_function` | `NotSupportedError` (token outside its set, §5.7), plus as `single` | |
 | `set_probe_attenuation` | `ValueError` (Rigol: factor not in its list), plus as `single` | |
 
@@ -660,17 +627,11 @@ The direction is one way: the procedure (text ⇄ JSON) generates `test.py`. Not
 
 ### 10.3 Method-name ABI
 
-Renaming any of the names in §2 is a v3.0.0 event because:
-
-1. The pack's code generation (`scope_codegen.py`) writes the names and their keyword arguments into every generated `test.py`.
-2. The pack's device declaration (`rules_index.json`, `devices.scope`) names `Oscilloscope`, `connect`, `initialize`, `reset`, `close`, `set_timeout`, `query_raw` and `write_raw`.
-3. Existing `test.py` files are not regenerated by the Bench: they keep calling the old names.
-
-The wrapper-vs-underlying distinction (§2.2) is internal: the wrapper names are the v2.0.0 ABI; the underlying labscpi method names may evolve within the wrapper as long as the wrapper continues to expose §2's contract names with §5's signatures.
+The pack writes the method names and their keyword arguments into `test.py`. Bench does not regenerate the file. The driver must match the generated calls and the pack's device declaration.
 
 ### 10.4 What about the wider class API?
 
-Methods like `get_channel_scale`, `get_trigger_sweep`, `get_trigger_status`, `set_math_source`, `set_math_operator`, `screenshot_png`, `force_acquisition_stop`, `is_channel_enabled` and `selftest_interface` exist on the class but are not called by generated code in v2.0.0. They remain available to handwritten test code (the Bench's equipment self-test runs `selftest_interface`).
+Methods like `get_channel_scale`, `get_trigger_sweep`, `get_trigger_status`, `set_math_source`, `set_math_operator`, `force_acquisition_stop`, `is_channel_enabled` and `selftest_interface` are not called by generated code. They remain available to handwritten test code (Bench's equipment self-test runs `selftest_interface`).
 
 ---
 
@@ -692,10 +653,10 @@ A `labscpi` installation conforms to this contract iff:
 3. Each method in §2 is exposed at the documented name with the documented signature (implemented directly on the class, the wrappers per §2.2).
 4. `connect()` opens the VISA session, retrying a failed attempt up to `retries` times; `initialize()` issues `*IDN?` and binds a brand adapter; `close()` releases the session idempotently.
 5. `wait_acquisition_complete(timeout_ms=...)` raises `RuntimeError` on timeout; `wait_for_single_acq_complete(timeout_ms=...)` returns `False` on timeout (the forced path of `scope.acquire` relies on it).
-6. `enable_measurement(ref, kind, source_channel, source_channel_2=None)` records the (kind, channel, channel_2) tuple under `str(ref)`; `read_measurement(ref)` retrieves the value for the previously-recorded tuple.
-7. `save_screenshot(filename, label=None)` writes the captured PNG to `filename` and ignores `label` (generated code records the evidence with `res.add_evidence(...)`, not the driver).
+6. `enable_measure` and `get_measure` take a kind and its sources; the driver does not track reading refs.
+7. `screenshot_png()` returns PNG bytes without writing a file.
 8. The constructor is pure (no I/O when `defer_init_io=True`).
 9. The class does not introduce a driver-side `manual_override` parameter (per §6.1).
 10. Method names listed in §2 are not shadowed by future v2.x.y additions.
 
-The validator does not directly check (1)–(10); they are enforced by the library's own tests under `tests/` and the pack's driver wiring check (§2.1). A procedure pinned to `labscpi@2.0.0` whose installed wheel fails any of the above is a packaging bug, not a procedure bug.
+The validator does not directly check (1)–(10); they are enforced by the library's own tests under `tests/` and the pack's driver wiring check (§2.1). The installed wheel must supply this API for procedures generated by the current pack.

@@ -5,6 +5,12 @@ Python drivers for SCPI bench instruments: power supplies (`psu_scpi`), electron
 picks the adapter for its brand and model, with a generic SCPI fallback. What every driver
 offers is written in `docs/api/`. MIT licence (`LICENSE`).
 
+## 2.0.13
+
+Scope measurements use `enable_measure` and `get_measure` with the same kind and sources.
+`screenshot_png` returns the image bytes; the procedure writes the file and records its evidence.
+The legacy wrappers are removed.
+
 ## Adding an instrument
 
 Your instrument is missing, or one of its commands differs? Add an adapter and propose it.
