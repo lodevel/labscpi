@@ -74,8 +74,8 @@ Breaking signature changes are MAJOR-version events.
 - The substitution rules that turn inventory entries into module-level constants. 
 - The lifecycle scaffolding. 
 - The per-op AST template registry.
-- The `scope.measure` ⇄ unit map for `read_measurement` defaults — see `SCPI_Oscilloscope_Text_Procedure_v2.md`, "Closed list of `<english_kind>` values" (each kind's quantity) and "Units".
-- The wider labscpi `Oscilloscope` developer API (readbacks, `set_math_source`, `set_math_operator`, `screenshot_png`, `force_acquisition_stop`, `selftest_interface`, etc.). Out of scope.
+- The measurement units are listed in §5.7; the procedure forms are in `SCOPE_Text_Procedure_v2.md`.
+- The wider labscpi `Oscilloscope` developer API (other readbacks, `set_math_source`, `set_math_operator`, `selftest_interface`, etc.). Out of scope.
 
 ---
 
@@ -90,12 +90,15 @@ The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.0 — its de
 | `initialize` | `() -> None` | Identify the instrument and bind a brand adapter. |
 | `set_timeout` | `(timeout_ms: int) -> None` | Retarget the VISA I/O timeout (declaration `set_timeout`). Works connected or not; a negative or bool value raises `ValueError`. |
 | `single` | `() -> None` | Arm a single acquisition. Maps `scope.arm`. |
-| `wait_acquisition_complete` | `(timeout_ms: int = 10000) -> None` | Block until the armed single acquisition has triggered; raise `RuntimeError` on timeout. Maps `scope.acquire` (no forcing), and the wait after the forced trigger. |
-| `wait_for_single_acq_complete` | `(timeout_ms: int = 10000) -> bool` | The same wait, answering `False` on timeout instead of raising. Maps `scope.acquire` with `force_on_timeout: "yes"`: `False` logs the forced trigger, then `force_trigger()` and `wait_acquisition_complete(...)`. |
-| `acquire` | `(timeout_ms: int = 10000, force_on_timeout: bool = False) -> bool` | `scope.acquire` in one call: the calls above without the log line, answering `True` when a trigger was forced (§5.3). Not emitted by today's generated code. |
-| `enable_measurement` | `(ref: int \| str, kind: str \| Measure, source_channel: str, source_channel_2: str \| None = None) -> None` | Arm a measurement (kind, channel[, channel_2]) under a `{ref}` slot. Maps the first call of `scope.measure`. `source_channel_2` carries the second channel of the dual-source (edge-locked delay/phase) kinds. |
-| `read_measurement` | `(ref: int \| str) -> float` | Read the value for the previously-enabled `{ref}`. Maps the second call of `scope.measure`. |
-| `save_screenshot` | `(filename: str, label: str \| None = None) -> None` | Capture a screenshot and write it to `filename` (relative to cwd). Maps `scope.screenshot`. |
+| `wait_acquisition_complete` | `(timeout_ms: int = 10000) -> None` | Block until the armed single acquisition has triggered; raise `RuntimeError` on timeout. Used by `acquire` for the non-forcing wait and the wait after forcing. |
+| `wait_for_single_acq_complete` | `(timeout_ms: int = 10000) -> bool` | The same wait, answering `False` on timeout instead of raising. Used by `acquire` to decide whether to force a trigger. |
+| `acquire` | `(timeout_ms: int = 10000, force_on_timeout: bool = False) -> bool` | The generated `Acquire` step makes this one call. Returns `True` when a trigger was forced (§5.3). |
+| `enable_measure` | `(kind: Measure \| str, src: str = "CHAN1", src2: str \| None = None)` | The generated `Measure` step enables its measurement, then calls `get_measure` with the same kind and sources. |
+| `get_measure` | `(kind: Measure \| str, src: str = "CHAN1", src2: str \| None = None) -> float` | Reads the measurement in the kind's unit (see §5.7). |
+| `screenshot_png` | `() -> bytes` | The generated `Save … screenshot` step writes these PNG bytes, then records the file as evidence. |
+| `enable_measurement` | `(ref: int \| str, kind: str \| Measure, source_channel: str, source_channel_2: str \| None = None) -> None` | Arm a measurement under a `{ref}` slot. Legacy wrapper; not called by current generated code. |
+| `read_measurement` | `(ref: int \| str) -> float` | Read the value for the previously-enabled `{ref}`. Legacy wrapper; not called by current generated code. |
+| `save_screenshot` | `(filename: str, label: str \| None = None) -> None` | Capture a screenshot and write it to `filename` (relative to cwd). Legacy wrapper; not called by current generated code. |
 | `close` | `() -> None` | Release the VISA session. Idempotent. |
 | `set_channel_scale` | `(ch: int, v_per_div: float, *, math: bool = False) -> None` | Maps `scope.configure_channel.scale_v_per_div`. `math=True`: math channel `ch` (`channel_type` math). |
 | `set_channel_offset` | `(ch: int, volts: float, *, math: bool = False) -> None` | Maps `scope.configure_channel.offset_v`. `math=True`: math channel `ch`. The offset is the voltage at the screen centre on every model (a model whose own offset moves the trace, Rigol, has its sign flipped). |
@@ -115,7 +118,7 @@ The public surface of `labscpi.Oscilloscope` the pack calls in v2.0.0 — its de
 | `enable_measure_stats` | `(on: bool = True) -> None` | Maps `scope.enable_measure_stats`. |
 | `clear_measure_stats` | `() -> None` | Maps `scope.clear_measure_stats`. |
 | `clear_measures` | `() -> None` | Maps `scope.clear_measures`. |
-| `measure_stats` | `(kind: Measure \| str, src: str = "CHAN1") -> dict` | Maps `scope.measure_stats`. Returns `{MEAN, MIN, MAX, STD}` floats; generated code keeps the one stat the step names. |
+| `measure_stats` | `(kind: Measure \| str, src: str = "CHAN1") -> dict` | The `Stats` step calls this once. Returns `{MEAN, MIN, MAX, STD}` floats in the kind's unit; generated code keeps whichever readings the line names. |
 | `clear_io` | `() -> None` | Maps `scope.clear_io`. VISA-level clear + buffer flush + residual-output drain + `*CLS` + error-queue drain. |
 | `reset` | `(opc_timeout_ms: int = 8000) -> None` | Maps `scope.reset`, and the declaration's `reset` the platform runs after opening the scope. Called without args. |
 | `menu_off` | `() -> None` | Maps `scope.menu_off`. |
@@ -267,7 +270,7 @@ def main(inventory=None, ctx=None):
  try:
  open_devices(ctx, res, devices, INVENTORY) # owned ones: create, connect(), initialize(), reset(); held ones adopted
  scope = devices.get('SCOPE')
- # ... step bodies, including scope.single(), scope.wait_acquisition_complete(...), scope.enable_measurement(...), scope.read_measurement(...), scope.save_screenshot(...) ...
+ # ... step bodies, including scope.single(), scope.acquire(...), scope.enable_measure(...), scope.get_measure(...), scope.screenshot_png() ...
  except BaseException as _exc:
  # ...
  finally:
@@ -330,9 +333,9 @@ Block until the most recently armed single acquisition has triggered. Checks the
 
 ```python
  if SCOPE_REMOTE:
- scope.wait_acquisition_complete(timeout_ms=10000)
+     scope.acquire(timeout_ms=10000, force_on_timeout=False)
  else:
- _rb_prompt("<the step's line>", res.log)
+     _rb_prompt("<the step's line>", res.log)
 ```
 
 **Underlying labscpi.** The labscpi class exposes `wait_for_single_acq_complete(timeout_ms=10000) -> bool` (§5.3). The wrapper turns its `False` return into the `RuntimeError` raise.
@@ -345,19 +348,16 @@ def acquire(self, timeout_ms: int = 10000, force_on_timeout: bool = False) -> bo
 def force_acquisition_stop(self) -> None: ...
 ```
 
-`wait_for_single_acq_complete` is the wait of §5.2 answering `True` on a trigger and `False` on the timeout; an error still raises. It is what `scope.acquire` with `force_on_timeout: "yes"` calls, so only the timeout forces a trigger:
+`wait_for_single_acq_complete` is the wait of §5.2 answering `True` on a trigger and `False` on the timeout; an error still raises. The generated `Acquire` step passes the line's force flag to `acquire`:
 
 ```python
  if SCOPE_REMOTE:
- if not scope.wait_for_single_acq_complete(timeout_ms=10000):
- res.log.append("SCOPE: no trigger within 10000 ms, trigger forced")
- scope.force_trigger()
- scope.wait_acquisition_complete(timeout_ms=10000)
+     scope.acquire(timeout_ms=10000, force_on_timeout=True)
  else:
- _rb_prompt("<the step's line>", res.log)
+     _rb_prompt("<the step's line>", res.log)
 ```
 
-`acquire(timeout_ms=..., force_on_timeout=...)` makes the same calls in one: with `force_on_timeout=False`, `wait_acquisition_complete(timeout_ms=...)` (its `RuntimeError` on the timeout); with `True`, the forced path above without the log line. **Returns** `True` when the trigger was forced, `False` otherwise. **Raises** as the calls it makes. Generated code does not call it today.
+With `force_on_timeout=False`, `acquire` calls `wait_acquisition_complete` (which raises `RuntimeError` on timeout). With `True`, it calls `wait_for_single_acq_complete`; on `False`, it forces a trigger and calls `wait_acquisition_complete`. **Returns** `True` when the trigger was forced, `False` otherwise. **Raises** as the calls it makes.
 
 `force_acquisition_stop()` is an alias of `stop()` (`:STOP`): the scope stops and keeps the frame it has. Generated code does not call it (the forced path forces a trigger instead; `scope.stop` calls `stop()`). **Returns** `None`. **Raises** as per §5.1.
 
@@ -382,10 +382,10 @@ Arm a measurement of `kind` on `source_channel` (plus `source_channel_2` for dua
 
 ```python
  if SCOPE_REMOTE:
- scope.enable_measurement(ref=1, kind='AVG', source_channel='CHAN1')
- record_measurement(results, 1, float(scope.read_measurement(ref=1)), unit='V', res=res)
- # Dual-source example:
- scope.enable_measurement(ref=2, kind='RR_DELAY', source_channel='CHAN1', source_channel_2='CHAN2')
+     scope.enable_measure(kind='AVG', src='CHAN1')
+     record_measurement(results, 1, float(scope.get_measure(kind='AVG', src='CHAN1')), unit='V', res=res)
+     # Dual-source example:
+     scope.enable_measure(kind='RR_DELAY', src='CHAN1', src2='CHAN2')
 ```
 
 **Underlying labscpi.** The labscpi class exposes `enable_measure(kind, src="CHAN1", src2=None)`. The generic adapter tries `:MEAS:ITEM <token>,<src>[,<src2>]`, then `:MEAS:<token> <src>[,<src2>]`, then `:MEAS:<token> <src>[,<src2>],DEF,DEF`, and keeps the first the instrument accepts (Rigol inherits this with its own tokens, e.g. `:MEAS:ITEM VAVG,CHAN1`); Keysight sends `:MEASure:<token> <src>[,<src2>]`; R&S sets up one of its eight measurement places (`:MEASurement<m>:MAIN`, `:SOURce`, `:TIMeout:AUTO ON`, `:ENABle ON`), taken in turn. The wrapper adds the `ref` parameter and records the `(kind, src, src2)` tuple in a per-instance dict (before the instrument call) so `read_measurement(ref)` knows which to query. The `ref` is a wrapper-side concept — the SCPI command itself does not see the ref.
@@ -402,7 +402,7 @@ Read the current value of the measurement previously enabled under `ref`.
 |---|---|---|
 | `ref` | int \| str | The same `ref` passed to `enable_measurement(ref, ...)` earlier (`3` and `"3"` are the same ref). |
 
-**Returns** the measurement value as a Python `float`. The unit is implicit (V for voltage kinds, s for time kinds, etc.) per its kind's quantity (`SCPI_Oscilloscope_Text_Procedure_v2.md`, "Closed list of `<english_kind>` values" and "Units"). The driver does not return a unit; generated code records the value with the kind's unit. SCPI's "no value" (9.9E37 and above) is returned as `NaN`.
+**Returns** the measurement value as a Python `float` in the kind's unit (§5.7). The driver does not return a unit; generated code records the value with the kind's unit. SCPI's "no value" (9.9E37 and above) is returned as `NaN`.
 
 **Raises:**
 - `KeyError` if `read_measurement(ref)` is called without a prior `enable_measurement(ref, ...)` on this instance. The run's handler catches it.
@@ -414,7 +414,7 @@ Read the current value of the measurement previously enabled under `ref`.
 **Generated call site**:
 
 ```python
- record_measurement(results, 1, float(scope.read_measurement(ref=1)), unit='V', res=res)
+ record_measurement(results, 1, float(scope.get_measure(kind='AVG', src='CHAN1')), unit='V', res=res)
 ```
 
 The `float(...)` wrapper is intentional — the labscpi return is already a float, but the wrapper guarantees the type at the driver-call boundary.
@@ -437,21 +437,20 @@ Capture a screenshot from the scope and write it to `filename`.
 **Returns** `None` on success. **Raises** as per §5.1, plus:
 - `OSError` on file write failure (e.g. read-only filesystem, permission denied, disk full). Propagates uncaught — the run's handler catches it and the test ends with the exception recorded.
 
-**Generated call sites** (`scope.screenshot`):
+**Generated call site** (`scope.screenshot`):
 
 ```python
  # Minimal form (no label; the file name defaults to step_<n>_<ID>.png):
  if SCOPE_REMOTE:
- scope.save_screenshot(filename='step_16_SCOPE.png')
+     _data = scope.screenshot_png()
+     with open('step_16_SCOPE.png', 'wb' if isinstance(_data, bytes) else 'w') as _file:
+         _file.write(_data)
  else:
- _rb_prompt("<the step's line, naming the file to save>", res.log)
+     _rb_prompt("<the step's line, naming the file to save>", res.log)
  res.add_evidence(label='step_16_SCOPE.png', path='step_16_SCOPE.png', meas_id=None)
-
- # With label (remote branch):
- scope.save_screenshot(filename='vout1_steady.png', label='VOUT1 steady')
 ```
 
-`filename` and `label` are passed by keyword. The `res.add_evidence(...)` line follows the remote / manual branches (label: the step's label, else the file name).
+The generated code writes the file. The `res.add_evidence(...)` line follows the remote and manual branches (label: the step's label, else the file name).
 
 **Underlying labscpi.** The labscpi class exposes `screenshot_png() -> bytes`. The generic adapter (Rigol inherits it) reads an IEEE block from `:DISPlay:DATA? PNG,SCReen,ON`, then `:DISP:DATA? PNG,SCREEN,ON`, then `:DISP:DATA? PNG`, falling back to `:HCOPy:DEVice:LANGuage PNG` + `:HCOPy:IMMediate` and a raw read; Keysight reads `:DISP:DATA? PNG`; R&S sends `:HCOP:DEV:LANG PNG` + `:HCOP:IMM` and reads the raw reply. The wrapper calls `screenshot_png()`, writes the bytes to `filename`, and discards `label`.
 
@@ -463,13 +462,24 @@ The driver's token sets are the enums in `labscpi.oscilloscope.base`. A method t
 
 | Enum | Tokens | Used by |
 |---|---|---|
-| `Measure` (23) | `VPP`, `VMAX`, `VMIN`, `TOP`, `BASE`, `AVG`, `RMS`, `FREQ`, `PERIOD`, `RISE`, `FALL`, `PDUTY`, `NDUTY`, `PWID`, `NWID`, `RR_DELAY`, `RF_DELAY`, `FR_DELAY`, `FF_DELAY`, `RR_PHASE`, `RF_PHASE`, `FR_PHASE`, `FF_PHASE` | `enable_measurement`, `read_measurement`, `measure_stats` |
+| `Measure` (23) | See the unit table below. | `enable_measure`, `get_measure`, `measure_stats` |
 | `MathOperator` (30) | `ADD`, `SUBTRACT`, `MULTIPLY`, `DIVIDE`, `INTEGRATE`, `DIFFERENTIATE`, `FFT`, `FFT_PHASE`, `SQRT`, `MAGNIFY`, `ABSOLUTE`, `SQUARE`, `LN`, `LOG`, `EXP`, `TEN`, `LOWPASS`, `HIGHPASS`, `BANDPASS`, `AVERAGE`, `LINEAR`, `MAXIMUM`, `MINIMUM`, `PEAK`, `MAXHOLD`, `MINHOLD`, `TREND`, `BTIMING`, `BSTATE`, `SERCHART` | `set_math_function` (the grammar writes the first four) |
 | `TriggerSlope` | `POS`, `NEG`, `BOTH` | `set_trigger(slope=...)` |
 | `TriggerSweepMode` | `AUTO`, `NORM`, `SINGLE` | `set_trigger_sweep` |
 | `ChannelUnit` | `VOLT`, `AMP` (also the letters `V`, `A`) | `set_channel_units` |
 
 A token outside its set raises `NotSupportedError`. Whether the instrument itself accepts a token (e.g. a binary operator such as `ADD` on every model, a unary one such as `SQRT` given two sources) is the instrument's answer at run time. Coupling has no token set: `set_channel_coupling` sends the mode upper-cased.
+
+| Measure kind | Reading unit |
+|---|---|
+| `AVG`, `RMS`, `VPP`, `VMAX`, `VMIN`, `TOP`, `BASE` | V |
+| `FREQ` | Hz |
+| `RISE`, `FALL`, `PERIOD`, `PWID`, `NWID` | s |
+| `PDUTY`, `NDUTY` | no unit |
+| `RR_DELAY`, `RF_DELAY`, `FR_DELAY`, `FF_DELAY` | s |
+| `RR_PHASE`, `RF_PHASE`, `FR_PHASE`, `FF_PHASE` | deg |
+
+Each statistic (`MEAN`, `MIN`, `MAX`, `STD`) takes its measurement kind's unit. `measure_stats` is for single-source kinds.
 
 ---
 
