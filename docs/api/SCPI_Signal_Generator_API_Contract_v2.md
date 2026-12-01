@@ -4,7 +4,7 @@ title: SCPI Signal Generator — Driver API Contract
 type: api_contract
 domain: bijective_procedures
 language: en
-version: "2.0.0"
+version: "2.1.0"
 status: current
 audience: [user, codegen, test, llm]
 package: labscpi
@@ -50,7 +50,7 @@ selects commands and determines which operations and readbacks are available.
 
 | Group | Operations |
 |---|---|
-| Lifecycle | `connect`, `initialize`, `close`, `reset` |
+| Lifecycle | `connect`, `initialize`, `safe_off`, `close`, `reset` |
 | Output | `output`, levels, load, polarity, limits |
 | Waveform | Shape, frequency, period, phase, pulse, noise and PRBS settings |
 | Generation modes | Sweep, burst and modulation |
@@ -113,7 +113,18 @@ Calls the adapter shutdown hook, closes the VISA resource, and clears the
 connection state. Calling it again is a no-op. The caller controls output
 state explicitly. The shared resource manager stays open.
 
-### 4.4 Call pattern
+### 4.4 `safe_off(channel)`
+
+Attempts to drain a pending SCPI event before selecting the channel, then
+sends the main output OFF. The OFF command is attempted even if the status
+query fails. The driver checks the channel selection and the OFF command even
+when routine error checks are disabled. Direct output readback depends on the adapter.
+
+The caller supplies the outputs to switch off. Tracking, coupling, recalled
+setups and raw SCPI can affect other channels. Plan the output list for the
+actual configuration, and control SYNC OUT explicitly when using it.
+
+### 4.5 Call pattern
 
 ```python
 generator = SignalGenerator("ASRL8::INSTR")

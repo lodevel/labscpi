@@ -261,3 +261,74 @@ def test_selftest_aborts_if_initial_output_off_is_refused():
     assert result["calls"]["ch1.output_off_initial"]["error"] == "SCPIError"
     assert "OUTPUT ON" not in resource.commands
     assert not any(command.startswith("WAVE ") for command in resource.commands)
+
+
+class CleanupResource(MockGeneratorResource):
+    def __init__(self, idn="THURLBY THANDAR,TG5012A,serial,firmware"):
+        super().__init__(idn)
+        self.channel = 2
+        self.refuse_select = False
+        self.outputs = {
+            "OUTPUT": {1: True, 2: True},
+            "SYNCOUT": {1: True, 2: True},
+        }
+
+    def write(self, command):
+        super().write(command)
+        name, _, value = command.partition(" ")
+        if name == "CHN":
+            if self.refuse_select:
+                self.status = "32"
+            else:
+                self.channel = int(value)
+        elif name in self.outputs:
+            self.outputs[name][self.channel] = value != "OFF"
+
+    def query(self, command):
+        reply = super().query(command)
+        if command == "*ESR?":
+            self.status = "0"
+        return reply
+
+
+def _generator_for_cleanup(resource, *, check_errors=True):
+    device = SignalGenerator(
+        "ASRL8::INSTR", rm=MockResourceManager(resource), check_errors=check_errors
+    )
+    device.connect()
+    device.initialize()
+    return device
+
+
+def test_safe_off_clears_stale_status_and_leaves_other_outputs_alone():
+    resource = CleanupResource()
+    device = _generator_for_cleanup(resource)
+    resource.status = "16"
+    device.safe_off(1)
+    assert resource.outputs["OUTPUT"] == {1: False, 2: True}
+    assert resource.outputs["SYNCOUT"] == {1: True, 2: True}
+    assert resource.commands[1] == "*ESR?"
+
+
+@pytest.mark.parametrize("check_errors", [False, True])
+def test_safe_off_checks_channel_selection_before_writing_off(check_errors):
+    resource = CleanupResource()
+    device = _generator_for_cleanup(resource, check_errors=check_errors)
+    resource.refuse_select = True
+
+    with pytest.raises(SCPIError, match="CHN 1"):
+        device.safe_off(1)
+
+    assert all(all(outputs.values()) for outputs in resource.outputs.values())
+    assert "OUTPUT OFF" not in resource.commands
+    assert "SYNCOUT OFF" not in resource.commands
+    assert resource.commands.count("CHN 1") == 1
+
+
+def test_one_channel_fallback_only_turns_off_the_main_output():
+    resource = CleanupResource("ACME,UNKNOWN,serial,version")
+    device = _generator_for_cleanup(resource)
+    device.safe_off(1)
+
+    assert resource.outputs["OUTPUT"][1] is False
+    assert "SYNCOUT OFF" not in resource.commands

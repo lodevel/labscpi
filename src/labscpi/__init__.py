@@ -1,4 +1,4 @@
-__version__ = "2.1.2"
+__version__ = "0.1.0"
 
 from .oscilloscope_scpi import (
     Oscilloscope, Measure, ChannelUnit, TriggerSweepMode, MathOperator,

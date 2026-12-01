@@ -209,6 +209,16 @@ class SignalGenerator:
     def output(self, channel: int, on: bool) -> None:
         self._dev.output(channel, on)
 
+    def safe_off(self, channel: int) -> None:
+        """Switch off this channel's main output after consuming any pending SCPI event."""
+        adapter = self._dev
+        adapter.check_channel(channel)
+        try:
+            # An earlier failure can leave an event before the checked channel selection.
+            adapter.s.query("*ESR?")
+        finally:
+            adapter.safe_off(channel)
+
     def set_sweep_enabled(self, channel: int, on: bool) -> None:
         self._dev.set_sweep_enabled(channel, on)
 

@@ -94,11 +94,11 @@ class _Session:
         self.logger = logger
         self.check_error = self._check_error
 
-    def write(self, cmd: str) -> None:
+    def write(self, cmd: str, *, force_check: bool = False) -> None:
         if self.logger:
             self.logger.debug("→ %s", cmd)
         self.resource.write(cmd)
-        self._after_write(cmd)
+        self._after_write(cmd, force_check=force_check)
 
     def query(self, cmd: str) -> str:
         if self.logger:
@@ -108,10 +108,10 @@ class _Session:
             self.logger.debug("← %s", reply.strip())
         return reply
 
-    def _after_write(self, cmd: str) -> None:
+    def _after_write(self, cmd: str, *, force_check: bool = False) -> None:
         if self.wait_opc:
             self.query("*OPC?")
-        if self.check_errors:
+        if self.check_errors or force_check:
             self.check_error(cmd)
 
     def _check_error(self, cmd: str) -> None:
@@ -184,17 +184,23 @@ class BaseAdapter:
     def shutdown(self) -> None:
         """Run before VISA is closed."""
 
-    def _sel(self, channel: int) -> None:
+    def check_channel(self, channel: int) -> None:
         if not 1 <= channel <= self.channel_count:
             raise ChannelError(
                 f"Expected a channel from 1 to {self.channel_count}, got {channel}."
             )
-        self.s.write(f"CHN {channel}")
 
-    def _write(self, channel: int, *commands: str) -> None:
-        self._sel(channel)
+    def _sel(self, channel: int, *, force_check: bool = False) -> None:
+        self.check_channel(channel)
+        self.s.write(f"CHN {channel}", force_check=force_check)
+
+    def _write(self, channel: int, *commands: str, force_check: bool = False) -> None:
+        self._sel(channel, force_check=force_check)
         for command in commands:
-            self.s.write(command)
+            self.s.write(command, force_check=force_check)
+
+    def safe_off(self, channel: int) -> None:
+        self._write(channel, "OUTPUT OFF", force_check=True)
 
     def _unsupported(self, operation: str) -> NoReturn:
         raise NotSupportedError(f"{operation} is unavailable on {self.idn}.")
