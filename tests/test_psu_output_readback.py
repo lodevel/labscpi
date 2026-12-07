@@ -174,43 +174,81 @@ def test_output_all_of_a_single_output_supply_switches_its_one_output():
     assert psu._adapter.channel_count == 1 and sent == resource.sent
 
 
-class _Unlisted(psu_scpi.MockVisaResource):
-    """A two-output supply of a model no adapter lists (an Aim-TTi one: its brand's adapter): a
-    command for an output it lacks is refused, its selection too; output *failing* refuses to
-    switch; *on* is each output's state."""
+IDN_UNLISTED_RIGOL = "RIGOL TECHNOLOGIES,UNLISTED,DP0C000000,00.01.00"
+UNLISTED_HINT = "; this model's output count is not in the driver: add it with extend-local-labscpi"
 
-    def __init__(self, failing=None):
-        super().__init__("THURLBY THANDAR, UNLISTED, 000009, 1.00-1.00")
-        self.on, self.failing = {1: True, 2: True}, failing
+
+class _Unlisted(_Supply):
+    """A two-output supply of a model its adapter does not list: selecting an output it lacks
+    puts an error in its queue (a placeholder text: no real instrument's reply was saved), as an
+    instrument refusing a command does; output *stuck* stays ON; selecting output *times_out*
+    gets no reply, as an instrument that stopped answering."""
+
+    def __init__(self, idn=IDN_UNLISTED_RIGOL, stuck=None, times_out=None):
+        super().__init__(idn)
+        del self.state["out"][3]
+        self.stuck, self.times_out = stuck, times_out
 
     def write(self, cmd):
-        if select := re.match(r"INST:NSEL (\d)$", cmd):
-            if int(select[1]) not in self.on:
-                raise OSError(f"refused: {cmd}")
-            self.state["ch"] = int(select[1])
-        elif output := re.match(r"OUTP (?:CH)?(\d)?,?(ON|OFF)$", cmd):
-            number = int(output[1] or self.state["ch"])
-            if number not in self.on or number == self.failing:
-                raise OSError(f"refused: {cmd}")
-            self.on[number] = output[2] == "ON"
+        select = re.match(r"INST:(?:NSEL |SEL CH)(\d)$", cmd)
+        if select and int(select[1]) == self.times_out:
+            self.sent.append(cmd)
+            raise TimeoutError("no reply")
+        if select and int(select[1]) not in self.state["out"]:
+            self.sent.append(cmd)
+            self.state["err"].append('-222,"Data out of range"')
+        elif cmd.startswith("OUTP") and self.state["ch"] == self.stuck:
+            self.sent.append(cmd)
         else:
             super().write(cmd)
 
 
-@pytest.mark.parametrize("failing", [None, 2])
-def test_output_all_of_an_unlisted_model_switches_each_output_it_has(failing):
-    """Coordinator 2026-12-07: a model no adapter lists has outputs 1 to 4 tried, the first one
-    its adapter refuses as absent ending them quietly; an output that is there and fails is
-    raised, named."""
-    resource = _Unlisted(failing)
+def _unlisted(**kwargs):
+    resource = _Unlisted(**kwargs)
     psu = psu_scpi.PowerSupply("X", rm=psu_scpi.MockResourceManager(resource))
     psu.connect()
     psu.initialize()
-    assert type(psu._adapter) is psu_scpi.AimTTiAdapter and psu._adapter.channel_count is None
-    if failing is None:
+    assert psu._adapter.channel_count is None
+    resource.state["out"].update({1: True, 2: True})
+    return psu, resource
+
+
+@pytest.mark.parametrize("stuck", [None, 2])
+def test_output_all_of_an_unlisted_model_switches_each_output_it_has_and_never_a_missing_one(stuck):
+    """Owner 2026-12-07 (no false error): a model no adapter lists has outputs 1 to 4 tried, each
+    one past the first selected first; one whose selection the instrument refuses does not exist
+    and ends them, nothing said; one that stays ON is raised, named, with the way to add the
+    model's count."""
+    psu, resource = _unlisted(stuck=stuck)
+    assert type(psu._adapter) is psu_scpi.RigolAdapter
+    if stuck is None:
         psu.output_all(False)
-        assert resource.on == {1: False, 2: False}
+        assert resource.state["out"] == {1: False, 2: False}
     else:
-        with pytest.raises(psu_scpi.PSUError, match=r"^Output 2 could not be switched OFF \(output 2: refused"):
+        with pytest.raises(psu_scpi.PSUError) as failure:
             psu.output_all(False)
-        assert resource.on == {1: False, 2: True}
+        assert str(failure.value).startswith(
+            "Output 2 could not be switched OFF (output 2: RIGOL TECHNOLOGIES UNLISTED: output 2"
+        )
+        assert str(failure.value).endswith(UNLISTED_HINT)
+        assert resource.state["out"] == {1: False, 2: True}
+    assert "INST:NSEL 4" not in resource.sent  # output 3 refused: the sweep ended there
+
+
+@pytest.mark.parametrize(
+    "idn",
+    [pytest.param(IDN_UNLISTED_RIGOL, id="rigol"), pytest.param(IDN_TTI, id="aim-tti")],
+)
+def test_an_unlisted_models_output_that_does_not_answer_is_said_never_taken_as_missing(idn):
+    """Review round 7: only the instrument refusing a selection says an output is missing; a
+    selection that gets no reply (a timeout, a lost connection) is a failure, named (the Aim-TTi
+    adapter took any failure of its selection for "not supported", the sweep ending silently
+    with output 2 maybe still ON)."""
+    psu, resource = _unlisted(idn=idn, times_out=2)
+    with pytest.raises(psu_scpi.PSUError) as failure:
+        psu.output_all(False)
+    message = str(failure.value)
+    assert message.startswith("Output 2 could not be switched OFF (output 2: no reply)")
+    assert message.endswith(UNLISTED_HINT)
+    assert resource.state["out"][1] is False
+    assert "INST:NSEL 4" not in resource.sent  # output 3 refused: the sweep ended there

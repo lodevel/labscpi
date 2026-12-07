@@ -27,7 +27,7 @@ This document specifies the **stable public API** of the `PowerSupply` class shi
 
 This is a **contract** document, not an implementation guide. The implementation lives in `labscpi.psu_scpi.PowerSupply` and is exercised by the library's tests under `tests/`. The implementation MAY change freely within the v2.x series provided the contract here continues to hold.
 
-> **Scope of this contract.** Only the methods the pack calls are part of the v2.0.0 API contract (§2). The class exposes additional methods (e.g. `selftest_interface`, `output_all`, `configure_serial`, `write_direct`, `query_direct`) that are part of the wider labscpi developer API but are not called by generated code. Those methods may evolve at the implementer's discretion within v2.x; this doc neither pins nor versions them.
+> **Scope of this contract.** Only the methods the pack calls are part of the v2.0.0 API contract (§2). The class exposes additional methods (e.g. `selftest_interface`, `configure_serial`, `write_direct`, `query_direct`) that are part of the wider labscpi developer API but are not called by generated code. Those methods may evolve at the implementer's discretion within v2.x; this doc neither pins nor versions them.
 
 ---
 
@@ -75,13 +75,13 @@ Breaking signature changes (parameter rename, removal, type change, return-type 
 - The substitution rules that turn inventory entries into module-level constants (`<ID>_VISA`, `<ID>_TIMEOUT_MS`, `<ID>_CHANNELS`, `<ID>_REMOTE`). 
 - The lifecycle scaffolding (`open_devices` at the start of `main()`'s `try:`, the switch-off and `close()` in the `finally:` cleanup). 
 - The pack's per-op code generation (`psu_codegen.py`). 
-- The wider labscpi developer API: `selftest_interface`, `output_all`, `configure_serial`, `write_direct`, `query_direct`, `is_connected`. These are out of scope.
+- The wider labscpi developer API: `selftest_interface`, `configure_serial`, `write_direct`, `query_direct`, `is_connected`. These are out of scope.
 
 ---
 
 ## 2. Class API summary
 
-The public surface of `labscpi.PowerSupply` the pack calls in v2.0.0 is seventeen entry points: five lifecycle methods (constructor, `connect`, `initialize`, `set_timeout`, `close`) plus twelve operator-facing ops.
+The public surface of `labscpi.PowerSupply` the pack calls in v2.0.0 is eighteen entry points: five lifecycle methods (constructor, `connect`, `initialize`, `set_timeout`, `close`), twelve operator-facing ops, and `output_all`, the declaration's switch-off at a code test's end.
 
 | Entry point | Signature | Purpose |
 |---|---|---|
@@ -98,6 +98,7 @@ The public surface of `labscpi.PowerSupply` the pack calls in v2.0.0 is seventee
 | `set_ovp` | `(channel: int, volts: float, on: bool = True) -> None` | Set the OVP threshold and switch the protection on (`on=False`: off). Generated code passes `on=True`. |
 | `set_ocp` | `(channel: int, amps: float, on: bool = True) -> None` | Set the OCP threshold, as `set_ovp`. Generated code passes `on=True`. |
 | `sense_remote` | `(channel: int, on: bool) -> None` | Configure 4-wire (remote) sensing. |
+| `output_all` | `(on: bool) -> None` | Every output of the model on or off: the declaration's switch-off at a code test's end (`safe_off.all`, `on=False`), never generated code (a procedure writes one `psu.output` step per channel, or that step in a loop over the channels: `@FOR ch IN [1, 2]` / `<n>. Set <ID> CH${ch} output = ON.` / `@ENDFOR`). The outputs are the adapter's `channel_count`; a model the library does not list: outputs 1 to 4, each one past the first selected first — the instrument refusing the selection (an SCPI error) or the adapter knowing it has none: the model has no such output, the sweep ends there and nothing is reported; a timeout, a lost connection, a refused switch or a state read back wrong is a failure. Each output is tried even when another fails, then `PSUError` names those that did not switch (a model not listed: with the advice to add its output count with `extend-local-labscpi`). |
 | `tracking` | `(mode: str) -> None` | Set the whole supply's tracking mode. Grammar: `"INDEP"`, `"SERIES"`, `"PARALLEL"`; the driver sends any mode upper-cased (`OUTP:TRAC <mode>`). |
 | `write_raw` | `(cmd: str) -> None` | Send a raw SCPI command. Maps `psu.write_raw`, and the declaration's raw write. |
 | `query_raw` | `(cmd: str) -> str` | Send a raw SCPI query and return the response string. Maps `psu.query_raw`, the declaration's raw query and `identify` (`*IDN?`). |
@@ -119,7 +120,6 @@ The class also exposes additional methods that are part of the wider labscpi dev
 |---|---|---|
 | `configure_serial` | DEMOTE | ASRL config, between `connect()` and `initialize()`; bench-wiring concern. |
 | `write_direct` / `query_direct` | DEMOTE | Raw passthrough without error/OPC checks; debugging only. |
-| `output_all` | SUBSTITUTE | A procedure writes one `psu.output` step per channel (`<n>. Set <ID> CH<ch> output = <ON\|OFF>.`), or that step in a loop over the channels (`@FOR ch IN [1, 2]` / `<n>. Set <ID> CH${ch} output = ON.` / `@ENDFOR`: a variable works in the channel field); generated code never calls `output_all`. The declaration's switch-off at a code test's end (`safe_off.all`) calls `output_all(on=False)`, which is pinned: every output of the model (its adapter's `channel_count`; a model the library does not list: outputs 1 to 4, the first one its adapter refuses as absent — `ChannelError`, `NotSupportedError` — ending them), each tried even when another fails, then `PSUError` naming those that did not switch. |
 | `is_connected` | INFRA | Connection-state property; not procedure-author surface. |
 | `selftest_interface` | DEMOTE | Diagnostic adapter probe. |
 
@@ -502,7 +502,7 @@ The direction is one way: the procedure (text ⇄ JSON) generates `test.py`. Not
 Renaming any of the names in §2 is a v3.0.0 event because:
 
 1. The pack's code generation (`psu_codegen.py`) writes the names and their keyword arguments into every generated `test.py`.
-2. The pack's device declaration (`rules_index.json`, `devices.psu`) names `PowerSupply`, `connect`, `initialize`, `output`, `close`, `set_timeout`, `query_raw` and `write_raw`.
+2. The pack's device declaration (`rules_index.json`, `devices.psu`) names `PowerSupply`, `connect`, `initialize`, `output`, `output_all`, `close`, `set_timeout`, `query_raw` and `write_raw`.
 3. `PSU_Text_Procedure_v2.md`'s "Verbs and forms" table names each method.
 4. Existing `test.py` files are not regenerated by the Bench: they keep calling the old names.
 
@@ -510,7 +510,7 @@ Adding new methods to the class does not break anything; renaming is a coordinat
 
 ### 10.4 What about the wider class API?
 
-Methods like `selftest_interface`, `output_all`, `configure_serial`, `write_direct` and `query_direct` exist on the class but are not called by generated code. They remain available to handwritten test code (the Bench's equipment self-test runs `selftest_interface`).
+Methods like `selftest_interface`, `configure_serial`, `write_direct` and `query_direct` exist on the class but are not called by generated code. They remain available to handwritten test code (the Bench's equipment self-test runs `selftest_interface`).
 
 ---
 

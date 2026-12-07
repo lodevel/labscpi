@@ -192,7 +192,8 @@ class _Session:
 class BaseAdapter:
     brand: str = "Generic"
     #: The model's outputs, each switched by ``PowerSupply.output_all``; None: the adapter does
-    #: not know the model's (outputs 1 to 4 tried, the first it refuses as absent ending them).
+    #: not know the model's (outputs 1 to 4 tried, the first whose selection the instrument
+    #: refuses ending them).
     channel_count: Optional[int] = None
 
 
@@ -398,12 +399,15 @@ def pick_adapter(idn: str) -> type[BaseAdapter]:
 
 class RigolAdapter(BrandAdapter):
     brand = "RIGOL"
-    #: The outputs of the Rigol models this library knows, by the model field of the identity.
-    MODEL_CHANNELS = {"DP832": 3}
+    #: The outputs of the Rigol models this library knows, by a pattern searched in the model
+    #: field as a model adapter's MODEL_PATTERNS are (this adapter drives them: only their count
+    #: is theirs).
+    MODEL_CHANNELS = ((re.compile(r"DP832", re.I), 3),)
 
     @property
     def channel_count(self) -> Optional[int]:
-        return self.MODEL_CHANNELS.get(_parse_idn(self.idn)["model"].upper())
+        model = _parse_idn(self.idn)["model"]
+        return next((count for rx, count in self.MODEL_CHANNELS if rx.search(model)), None)
 
     @staticmethod
     def matches(idn: str) -> bool:
@@ -458,12 +462,15 @@ class AimTTiAdapter(BrandAdapter):
         return ("AIM-TTI" in u) or ("TTI" in u) or ("THURLBY" in u) or ("TTi" in idn)
 
     def _sel(self, ch: int) -> None:
-        # Many Aim-TTi supplies are single-output; multi-output models may use INST:NSEL
+        # Many Aim-TTi supplies are single-output; multi-output models may use INST:NSEL. Only
+        # the instrument's refusal says so: a timeout or a lost connection is raised as it is.
         try:
             self.s.write(f"INST:NSEL {ch}")
-        except Exception:
+        except SCPIError as exc:
             if ch != 1:
-                raise NotSupportedError("This Aim-TTi model may not support multi-channel selection")
+                raise NotSupportedError(
+                    "This Aim-TTi model may not support multi-channel selection"
+                ) from exc
 
     def output(self, ch: int, on: bool) -> None:
         # Some models use OUTP n,ON
@@ -875,22 +882,33 @@ class PowerSupply:
     def output_all(self, on: bool) -> None:
         """Every output of the model on or off, each one tried even when another fails; then a
         PSUError naming the outputs that did not switch. The outputs are its adapter's
-        ``channel_count``; a model it does not know: outputs 1 to 4, the first one the adapter
-        refuses as absent (ChannelError, NotSupportedError) ending them."""
-        assert self._adapter is not None
-        known = self._adapter.channel_count
+        ``channel_count``. A model it does not list: outputs 1 to 4, each one past the first
+        selected first: the instrument refusing the selection (an SCPI error) or the adapter
+        knowing it has none says the model has no such output, and the sweep ends there,
+        nothing said (owner 2026-12-07: a missing output is never reported); any other failure
+        (a timeout, a lost connection, a refused switch, a state its adapter reads back wrong)
+        is said, with a word on adding the model's count."""
+        adapter = self._adapter
+        assert adapter is not None
+        known = adapter.channel_count
         failed = []
         for ch in range(1, (known or 4) + 1):
             try:
-                self._adapter.output(ch, on)
+                if known is None and ch > 1:
+                    try:
+                        adapter._sel(ch)
+                    except (SCPIError, ChannelError, NotSupportedError):
+                        break  # the model has no such output: the last was its last
+                adapter.output(ch, on)
             except Exception as exc:
-                if known is None and isinstance(exc, (ChannelError, NotSupportedError)):
-                    break  # the model has no such output: the last was its last
                 failed.append((ch, exc))
         if failed:
             outputs = ", ".join(str(ch) for ch, _exc in failed)
             why = "; ".join(f"output {ch}: {exc}" for ch, exc in failed)
-            raise PSUError(f"Output {outputs} could not be switched {'ON' if on else 'OFF'} ({why})")
+            hint = "" if known else (
+                "; this model's output count is not in the driver: add it with extend-local-labscpi"
+            )
+            raise PSUError(f"Output {outputs} could not be switched {'ON' if on else 'OFF'} ({why}){hint}")
 
     @require_connected
     def measure_voltage(self, channel: int) -> float:

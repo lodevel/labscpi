@@ -10,6 +10,5 @@ class TG5012AAdapter(BrandAdapter):
 
     brand = "THURLBY THANDAR"
     channel_count = 2
-    channels_listed = True
     vendor_aliases = ("AIM-TTI",)
     MODEL_PATTERNS = (re.compile(r"^TG5012A$"),)

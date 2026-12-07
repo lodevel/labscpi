@@ -354,10 +354,23 @@ def test_safe_off_all_switches_off_every_channel_and_names_the_one_that_failed()
 
 
 def test_safe_off_all_of_a_one_channel_generator_switches_its_one_channel_off():
-    """A model no adapter lists: channels 1 and 2 tried, the generic adapter refusing 2 as absent
-    (ChannelError) ending them quietly."""
+    """A model no adapter lists: channel 1, the only one the generic adapter drives (a phase
+    cannot have switched another on)."""
     resource = CleanupResource("ACME,UNKNOWN,serial,version")
     device = _generator_for_cleanup(resource)
     device.safe_off_all()
     assert resource.outputs["OUTPUT"] == {1: False, 2: True}
     assert "CHN 2" not in resource.commands
+
+
+def test_safe_off_all_switches_off_every_channel_an_adapter_counts():
+    """Review round 7: the channels are the adapter's channel_count and nothing else (a second
+    flag kept a four-channel model adapter, added with its count as extend-local-labscpi says,
+    to channels 1 and 2, its channels 3 and 4 left on). The count set on the generic adapter
+    stands in for that model adapter."""
+    resource = CleanupResource("ACME,UNKNOWN,serial,version")
+    resource.outputs["OUTPUT"].update({3: True, 4: True})
+    device = _generator_for_cleanup(resource)
+    device._dev.channel_count = 4
+    device.safe_off_all()
+    assert resource.outputs["OUTPUT"] == {1: False, 2: False, 3: False, 4: False}
