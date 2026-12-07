@@ -126,7 +126,8 @@ actual configuration, and control SYNC OUT explicitly when using it.
 
 ### 4.4a `safe_off_all()`
 
-`safe_off` on every channel of the model (its adapter's `channel_count`), each
+`safe_off` on every channel of the model (its adapter's `channel_count`; a
+model no adapter lists: channels 1 and 2, a `ChannelError` ending them), each
 one tried even when another fails, then a `SignalGeneratorError` naming the
 channels that could not be switched off. The pack's switch-off at a code
 test's end (`safe_off.all`) calls it: a code test cannot say which channels

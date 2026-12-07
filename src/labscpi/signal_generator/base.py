@@ -171,6 +171,9 @@ class _Session:
 class BaseAdapter:
     brand = "Generic"
     channel_count = 1
+    #: Whether ``channel_count`` is the model's own (a model adapter's), not this default:
+    #: ``SignalGenerator.safe_off_all`` tries channels 1 and 2 of a model it is not.
+    channels_listed = False
     _setup_size = 3276
 
     def __init__(self, session: _Session, idn: str):

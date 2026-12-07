@@ -191,9 +191,9 @@ class _Session:
 
 class BaseAdapter:
     brand: str = "Generic"
-    #: The model's outputs, each switched by ``PowerSupply.output_all``: one unless its adapter
-    #: knows more.
-    channel_count: int = 1
+    #: The model's outputs, each switched by ``PowerSupply.output_all``; None: the adapter does
+    #: not know the model's (outputs 1 to 4 tried, the first it refuses as absent ending them).
+    channel_count: Optional[int] = None
 
 
     def __init__(self, session: _Session, idn: str):
@@ -402,8 +402,8 @@ class RigolAdapter(BrandAdapter):
     MODEL_CHANNELS = {"DP832": 3}
 
     @property
-    def channel_count(self) -> int:
-        return self.MODEL_CHANNELS.get(_parse_idn(self.idn)["model"].upper(), 1)
+    def channel_count(self) -> Optional[int]:
+        return self.MODEL_CHANNELS.get(_parse_idn(self.idn)["model"].upper())
 
     @staticmethod
     def matches(idn: str) -> bool:
@@ -650,6 +650,7 @@ class EAAdapter(BrandAdapter):
 class EA9080Adapter(EAAdapter):
     """Elektro-Automatik PSU model 9080 specifics."""
     MODEL_PATTERNS = (re.compile(r"9080", re.I),)
+    channel_count = 1
     
 
     def startup(self) -> None:
@@ -872,14 +873,19 @@ class PowerSupply:
 
     @require_connected
     def output_all(self, on: bool) -> None:
-        """Every output of the model on or off (its adapter's ``channel_count``), each one tried
-        even when another fails; then a PSUError naming the outputs that did not switch."""
+        """Every output of the model on or off, each one tried even when another fails; then a
+        PSUError naming the outputs that did not switch. The outputs are its adapter's
+        ``channel_count``; a model it does not know: outputs 1 to 4, the first one the adapter
+        refuses as absent (ChannelError, NotSupportedError) ending them."""
         assert self._adapter is not None
+        known = self._adapter.channel_count
         failed = []
-        for ch in range(1, self._adapter.channel_count + 1):
+        for ch in range(1, (known or 4) + 1):
             try:
                 self._adapter.output(ch, on)
             except Exception as exc:
+                if known is None and isinstance(exc, (ChannelError, NotSupportedError)):
+                    break  # the model has no such output: the last was its last
                 failed.append((ch, exc))
         if failed:
             outputs = ", ".join(str(ch) for ch, _exc in failed)

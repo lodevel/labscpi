@@ -354,6 +354,8 @@ def test_safe_off_all_switches_off_every_channel_and_names_the_one_that_failed()
 
 
 def test_safe_off_all_of_a_one_channel_generator_switches_its_one_channel_off():
+    """A model no adapter lists: channels 1 and 2 tried, the generic adapter refusing 2 as absent
+    (ChannelError) ending them quietly."""
     resource = CleanupResource("ACME,UNKNOWN,serial,version")
     device = _generator_for_cleanup(resource)
     device.safe_off_all()

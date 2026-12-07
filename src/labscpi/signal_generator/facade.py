@@ -14,6 +14,7 @@ from . import pick_adapter
 from .base import (
     AmplitudeUnit,
     BaseAdapter,
+    ChannelError,
     Load,
     NotConnectedError,
     NotSupportedError,
@@ -221,14 +222,19 @@ class SignalGenerator:
             adapter.safe_off(channel)
 
     def safe_off_all(self) -> None:
-        """Every channel of the model switched off (:meth:`safe_off`, its adapter's
-        ``channel_count``), each one tried even when another fails; then a SignalGeneratorError
-        naming the channels that could not be."""
+        """Every channel of the model switched off (:meth:`safe_off`), each one tried even when
+        another fails; then a SignalGeneratorError naming the channels that could not be. The
+        channels are its adapter's ``channel_count``; a model it does not list: 1 and 2, a
+        channel the adapter refuses as absent (ChannelError) ending them."""
+        adapter = self._dev
+        listed = adapter.channels_listed
         failed = []
-        for channel in range(1, self._dev.channel_count + 1):
+        for channel in range(1, (adapter.channel_count if listed else 2) + 1):
             try:
                 self.safe_off(channel)
             except Exception as exc:
+                if not listed and isinstance(exc, ChannelError):
+                    break  # the model has no such channel: the last was its last
                 failed.append((channel, exc))
         if failed:
             channels = ", ".join(str(channel) for channel, _exc in failed)

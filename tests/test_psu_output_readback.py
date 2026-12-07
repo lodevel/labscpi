@@ -8,6 +8,8 @@ supply. The EA identity is in the shape the instrument really answers (the seria
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from labscpi import psu_scpi
@@ -170,3 +172,45 @@ def test_output_all_of_a_single_output_supply_switches_its_one_output():
     del resource.sent[:]
     psu.output(1, False)
     assert psu._adapter.channel_count == 1 and sent == resource.sent
+
+
+class _Unlisted(psu_scpi.MockVisaResource):
+    """A two-output supply of a model no adapter lists (an Aim-TTi one: its brand's adapter): a
+    command for an output it lacks is refused, its selection too; output *failing* refuses to
+    switch; *on* is each output's state."""
+
+    def __init__(self, failing=None):
+        super().__init__("THURLBY THANDAR, UNLISTED, 000009, 1.00-1.00")
+        self.on, self.failing = {1: True, 2: True}, failing
+
+    def write(self, cmd):
+        if select := re.match(r"INST:NSEL (\d)$", cmd):
+            if int(select[1]) not in self.on:
+                raise OSError(f"refused: {cmd}")
+            self.state["ch"] = int(select[1])
+        elif output := re.match(r"OUTP (?:CH)?(\d)?,?(ON|OFF)$", cmd):
+            number = int(output[1] or self.state["ch"])
+            if number not in self.on or number == self.failing:
+                raise OSError(f"refused: {cmd}")
+            self.on[number] = output[2] == "ON"
+        else:
+            super().write(cmd)
+
+
+@pytest.mark.parametrize("failing", [None, 2])
+def test_output_all_of_an_unlisted_model_switches_each_output_it_has(failing):
+    """Coordinator 2026-12-07: a model no adapter lists has outputs 1 to 4 tried, the first one
+    its adapter refuses as absent ending them quietly; an output that is there and fails is
+    raised, named."""
+    resource = _Unlisted(failing)
+    psu = psu_scpi.PowerSupply("X", rm=psu_scpi.MockResourceManager(resource))
+    psu.connect()
+    psu.initialize()
+    assert type(psu._adapter) is psu_scpi.AimTTiAdapter and psu._adapter.channel_count is None
+    if failing is None:
+        psu.output_all(False)
+        assert resource.on == {1: False, 2: False}
+    else:
+        with pytest.raises(psu_scpi.PSUError, match=r"^Output 2 could not be switched OFF \(output 2: refused"):
+            psu.output_all(False)
+        assert resource.on == {1: False, 2: True}
