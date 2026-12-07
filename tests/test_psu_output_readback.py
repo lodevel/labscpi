@@ -129,3 +129,44 @@ def test_what_an_adapter_that_reads_back_sends_to_switch_an_output(idn):
         del resource.sent[:]
         psu.output(1, False)
         assert resource.sent == off
+
+
+class _StuckOn(_Supply):
+    """The fake DP832 whose output *stuck* stays on whatever it is told."""
+
+    def __init__(self, idn, stuck):
+        super().__init__(idn)
+        self.stuck = stuck
+
+    def write(self, cmd):
+        if cmd.startswith("OUTP") and self.state["ch"] == self.stuck:
+            self.sent.append(cmd)
+            return
+        super().write(cmd)
+
+
+def test_output_all_switches_every_output_and_names_the_one_that_did_not():
+    """Owner OK 2026-12-07 (code tests' end): output_all goes through every output of the model,
+    a failure on one never stopping the others, then raises naming it (it stopped at the first
+    failure, silently, and tried outputs 1 to 4 whatever the model)."""
+    resource = _StuckOn(IDN_RIGOL, stuck=2)
+    psu = psu_scpi.PowerSupply("X", rm=psu_scpi.MockResourceManager(resource))
+    psu.connect()
+    psu.initialize()
+    resource.state["out"].update({1: True, 2: True, 3: True})
+    with pytest.raises(psu_scpi.PSUError) as failure:
+        psu.output_all(False)
+    assert str(failure.value).startswith(
+        "Output 2 could not be switched OFF (output 2: RIGOL TECHNOLOGIES DP832: output 2 did not"
+    )
+    assert resource.state["out"] == {1: False, 2: True, 3: False}
+
+
+def test_output_all_of_a_single_output_supply_switches_its_one_output():
+    """The owner's supply (its real identity): output 1 alone, as output(1, False) switches it."""
+    psu, resource = _connected(IDN_EA_PS_9080, reads_back="0\n")
+    psu.output_all(False)
+    sent = list(resource.sent)
+    del resource.sent[:]
+    psu.output(1, False)
+    assert psu._adapter.channel_count == 1 and sent == resource.sent

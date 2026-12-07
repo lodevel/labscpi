@@ -191,6 +191,9 @@ class _Session:
 
 class BaseAdapter:
     brand: str = "Generic"
+    #: The model's outputs, each switched by ``PowerSupply.output_all``: one unless its adapter
+    #: knows more.
+    channel_count: int = 1
 
 
     def __init__(self, session: _Session, idn: str):
@@ -395,6 +398,12 @@ def pick_adapter(idn: str) -> type[BaseAdapter]:
 
 class RigolAdapter(BrandAdapter):
     brand = "RIGOL"
+    #: The outputs of the Rigol models this library knows, by the model field of the identity.
+    MODEL_CHANNELS = {"DP832": 3}
+
+    @property
+    def channel_count(self) -> int:
+        return self.MODEL_CHANNELS.get(_parse_idn(self.idn)["model"].upper(), 1)
 
     @staticmethod
     def matches(idn: str) -> bool:
@@ -468,6 +477,7 @@ class AimTTiAdapter(BrandAdapter):
 class TTICPX400DPAdapter(AimTTiAdapter):
     """TTI CPX200DP model-specific adapter using simplified command set."""
     MODEL_PATTERNS = (re.compile(r"CPX400DP", re.I),)
+    channel_count = 2
 
     def startup(self) -> None:
         """Disable error checking - CPX400DP doesn't support SYST:ERR?"""
@@ -544,6 +554,7 @@ class TTICPX400DPAdapter(AimTTiAdapter):
 class TTICPX200DPAdapter(AimTTiAdapter):
     """TTI CPX200DP model-specific adapter using simplified command set."""
     MODEL_PATTERNS = (re.compile(r"CPX200DP", re.I),)
+    channel_count = 2
 
     def startup(self) -> None:
         """Disable error checking - CPX200DP doesn't support SYST:ERR?"""
@@ -861,16 +872,19 @@ class PowerSupply:
 
     @require_connected
     def output_all(self, on: bool) -> None:
+        """Every output of the model on or off (its adapter's ``channel_count``), each one tried
+        even when another fails; then a PSUError naming the outputs that did not switch."""
         assert self._adapter is not None
-        try:
-            self._adapter.output_all(on)
-        except Exception:
-            # Fallback: select each of the first few channels and toggle. This is a best-effort.
-            for ch in range(1, 5):
-                try:
-                    self._adapter.output(ch, on)
-                except Exception:
-                    break
+        failed = []
+        for ch in range(1, self._adapter.channel_count + 1):
+            try:
+                self._adapter.output(ch, on)
+            except Exception as exc:
+                failed.append((ch, exc))
+        if failed:
+            outputs = ", ".join(str(ch) for ch, _exc in failed)
+            why = "; ".join(f"output {ch}: {exc}" for ch, exc in failed)
+            raise PSUError(f"Output {outputs} could not be switched {'ON' if on else 'OFF'} ({why})")
 
     @require_connected
     def measure_voltage(self, channel: int) -> float:

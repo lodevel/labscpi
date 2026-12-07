@@ -18,6 +18,7 @@ from .base import (
     NotConnectedError,
     NotSupportedError,
     SequenceStep,
+    SignalGeneratorError,
     Waveform,
     _Session,
     require_connected,
@@ -218,6 +219,21 @@ class SignalGenerator:
             adapter.s.query("*ESR?")
         finally:
             adapter.safe_off(channel)
+
+    def safe_off_all(self) -> None:
+        """Every channel of the model switched off (:meth:`safe_off`, its adapter's
+        ``channel_count``), each one tried even when another fails; then a SignalGeneratorError
+        naming the channels that could not be."""
+        failed = []
+        for channel in range(1, self._dev.channel_count + 1):
+            try:
+                self.safe_off(channel)
+            except Exception as exc:
+                failed.append((channel, exc))
+        if failed:
+            channels = ", ".join(str(channel) for channel, _exc in failed)
+            why = "; ".join(f"channel {channel}: {exc}" for channel, exc in failed)
+            raise SignalGeneratorError(f"Channel {channels} could not be switched off ({why})")
 
     def set_sweep_enabled(self, channel: int, on: bool) -> None:
         self._dev.set_sweep_enabled(channel, on)

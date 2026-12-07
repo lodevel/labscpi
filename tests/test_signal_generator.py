@@ -10,6 +10,7 @@ from labscpi.signal_generator import (
     Load,
     NotConnectedError,
     SCPIError,
+    SignalGeneratorError,
     Waveform,
     pick_adapter,
 )
@@ -332,3 +333,29 @@ def test_one_channel_fallback_only_turns_off_the_main_output():
 
     assert resource.outputs["OUTPUT"][1] is False
     assert "SYNCOUT OFF" not in resource.commands
+
+
+class _RefusesChannelOne(CleanupResource):
+    """The cleanup generator refusing the selection of channel 1 alone."""
+
+    def write(self, command):
+        self.refuse_select = command == "CHN 1"
+        super().write(command)
+
+
+def test_safe_off_all_switches_off_every_channel_and_names_the_one_that_failed():
+    """Owner OK 2026-12-07 (code tests' end): every channel of the model is tried, a failure
+    named after all were (channel 2, left on by a phase, switched off all the same)."""
+    resource = _RefusesChannelOne()
+    device = _generator_for_cleanup(resource)
+    with pytest.raises(SignalGeneratorError, match=r"^Channel 1 could not be switched off \(channel 1: .*CHN 1"):
+        device.safe_off_all()
+    assert resource.outputs["OUTPUT"] == {1: True, 2: False}
+
+
+def test_safe_off_all_of_a_one_channel_generator_switches_its_one_channel_off():
+    resource = CleanupResource("ACME,UNKNOWN,serial,version")
+    device = _generator_for_cleanup(resource)
+    device.safe_off_all()
+    assert resource.outputs["OUTPUT"] == {1: False, 2: True}
+    assert "CHN 2" not in resource.commands

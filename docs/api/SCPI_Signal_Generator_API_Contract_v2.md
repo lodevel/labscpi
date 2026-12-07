@@ -50,7 +50,7 @@ selects commands and determines which operations and readbacks are available.
 
 | Group | Operations |
 |---|---|
-| Lifecycle | `connect`, `initialize`, `safe_off`, `close`, `reset` |
+| Lifecycle | `connect`, `initialize`, `safe_off`, `safe_off_all`, `close`, `reset` |
 | Output | `output`, levels, load, polarity, limits |
 | Waveform | Shape, frequency, period, phase, pulse, noise and PRBS settings |
 | Generation modes | Sweep, burst and modulation |
@@ -123,6 +123,14 @@ when routine error checks are disabled. Direct output readback depends on the ad
 The caller supplies the outputs to switch off. Tracking, coupling, recalled
 setups and raw SCPI can affect other channels. Plan the output list for the
 actual configuration, and control SYNC OUT explicitly when using it.
+
+### 4.4a `safe_off_all()`
+
+`safe_off` on every channel of the model (its adapter's `channel_count`), each
+one tried even when another fails, then a `SignalGeneratorError` naming the
+channels that could not be switched off. The pack's switch-off at a code
+test's end (`safe_off.all`) calls it: a code test cannot say which channels
+its phases used.
 
 ### 4.5 Call pattern
 
