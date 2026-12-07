@@ -104,7 +104,7 @@ The public surface of `labscpi.PowerSupply` the pack calls in v2.0.0 is eighteen
 | `query_raw` | `(cmd: str) -> str` | Send a raw SCPI query and return the response string. Maps `psu.query_raw`, the declaration's raw query and `identify` (`*IDN?`). |
 | `close` | `() -> None` | Release the VISA session. Idempotent. |
 
-The constructor, the lifecycle methods (`connect`, `initialize`, `set_timeout`, `close`) and the twelve op methods are the names the pack calls for any procedure that uses a `psu` equipment entry. Generated code does NOT emit any other method name on a `PowerSupply` instance; it passes every argument by keyword (`channel=`, `volts=`, `amps=`, `on=`, `mode=`, `cmd=`).
+The constructor, the lifecycle methods (`connect`, `initialize`, `set_timeout`, `close`) and the twelve op methods are the names the pack calls for any procedure that uses a `psu` equipment entry, and `output_all` the one its declaration's switch-off calls at a code test's end, never generated code. Generated code does NOT emit any other method name on a `PowerSupply` instance; it passes every argument by keyword (`channel=`, `volts=`, `amps=`, `on=`, `mode=`, `cmd=`).
 
 ### 2.1 Wiring check
 
