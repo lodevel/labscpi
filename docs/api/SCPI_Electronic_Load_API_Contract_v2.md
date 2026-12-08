@@ -489,6 +489,7 @@ Same rationale as `PowerSupply` (per `SCPI_PSU_API_Contract_v2.md` §7.1): SCPI 
 
 - `check_errors=True` (default): every write and every query (except a `SYST:ERR?` query) is followed by reading the error queue (`SYST:ERR?`, up to 16 entries); a non-zero entry raises `SCPIError`. A load that cannot answer `SYST:ERR?` is not checked (the failure is swallowed).
 - `wait_opc=True` (default): every write is followed by `*OPC?` blocking until completion. The EL 9000 adapter switches it off at start-up.
+- A model adapter raises the module's `NotSupportedError` for an operation its model does not support, worded `"<operation> not supported on this model"`; no adapter of the library raises it today. The facade passes it on unchanged, and `selftest_interface` reports it as not supported, not as a failure. `set_mode` is the exception: it returns silently when no mode command is accepted (§5.1).
 
 Both flags are constructor-controlled and the platform never overrides them.
 

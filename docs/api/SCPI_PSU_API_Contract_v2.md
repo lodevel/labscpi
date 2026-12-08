@@ -385,6 +385,7 @@ If a bench operator wants to capture the SCPI trace, they configure a Python log
 - `check_errors=True` (constructor default): every write and every query (except a `SYST:ERR?` query) is followed by reading the error queue (`SYST:ERR?`, up to 16 entries); a non-zero entry raises `SCPIError` carrying the error text. A queue that cannot be read is skipped (logged at DEBUG). The CPX400DP / CPX200DP adapters switch this check off at start-up.
 - `wait_opc=True` (constructor default): every write is followed by `*OPC?` blocking until the instrument reports completion (then the error queue again). This serializes commands and avoids races where the next command sees stale state. The EA 9080 adapter switches it off at start-up.
 - A transport failure propagates as raised (no recovery step, unlike the scope's session).
+- A model adapter raises the module's `NotSupportedError` for an operation its model does not support, worded `"<operation> not supported on this model"`, as the base adapter's `set_max_current` does when the instrument accepts none of its forms. The facade passes it on unchanged, and `selftest_interface` reports it as not supported, not as a failure; any other refusal of the base adapter's generic SCPI raises `SCPIError` (first bullet).
 
 Both flags are constructor-controlled and the platform never overrides them. The defaults are the safe choice for bench bring-up.
 
