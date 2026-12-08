@@ -906,7 +906,8 @@ class PowerSupply:
             outputs = ", ".join(str(ch) for ch, _exc in failed)
             why = "; ".join(f"output {ch}: {exc}" for ch, exc in failed)
             hint = "" if known else (
-                "; this model's output count is not in the driver: add it with extend-local-labscpi"
+                "; the number of outputs of this model is not in the driver:"
+                " add the model and its number of outputs to the driver (channel_count)"
             )
             raise PSUError(f"Output {outputs} could not be switched {'ON' if on else 'OFF'} ({why}){hint}")
 

@@ -175,7 +175,10 @@ def test_output_all_of_a_single_output_supply_switches_its_one_output():
 
 
 IDN_UNLISTED_RIGOL = "RIGOL TECHNOLOGIES,UNLISTED,DP0C000000,00.01.00"
-UNLISTED_HINT = "; this model's output count is not in the driver: add it with extend-local-labscpi"
+UNLISTED_HINT = (
+    "; the number of outputs of this model is not in the driver:"
+    " add the model and its number of outputs to the driver (channel_count)"
+)
 
 
 class _Unlisted(_Supply):
